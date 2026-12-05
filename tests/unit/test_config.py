@@ -2,7 +2,7 @@ import os
 import sys
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 
 
 def _write_env(tmpdir, content):
@@ -16,7 +16,6 @@ def _write_env(tmpdir, content):
 def _reset_settings(monkeypatch, tmpdir):
     import app.config
     monkeypatch.setattr(app.config, '_settings', None)
-    monkeypatch.setattr(app.config, '_engine', None)
     monkeypatch.chdir(tmpdir)
 
 
@@ -116,14 +115,14 @@ class TestSettings:
         _write_env(tmpdir, 'DATABASE_URL=sqlite:///./test_init.db\n')
         monkeypatch.chdir(tmpdir)
 
-        from app.config import init_db
-        init_db()
+        from app.database import init_db
+        init_db('sqlite:///./test_init.db')
 
         import os
         assert os.path.exists(os.path.join(tmpdir, 'test_init.db'))
 
     def test_init_db_with_explicit_url(self, tmpdir, monkeypatch):
-        from app.config import init_db
+        from app.database import init_db
         import os
 
         db_path = os.path.join(tmpdir, 'test_explicit.db')

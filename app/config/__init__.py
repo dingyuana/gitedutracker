@@ -1,11 +1,8 @@
 from __future__ import annotations
 from typing import Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlmodel import SQLModel, create_engine
-from sqlalchemy.engine import Engine
 
 _settings: Optional[Settings] = None
-_engine: Optional[Engine] = None
 
 
 class Settings(BaseSettings):
@@ -49,18 +46,3 @@ def get_settings() -> Settings:
     if _settings is None:
         _settings = Settings()
     return _settings
-
-
-def get_engine(url: Optional[str] = None) -> Engine:
-    global _engine
-    if _engine is None:
-        engine_url = url or get_settings().database_url
-        _engine = create_engine(engine_url)
-    return _engine
-
-
-def init_db(engine_url: Optional[str] = None) -> None:
-    from app.models import SQLModel as _SQLModel
-    url = engine_url or get_settings().database_url
-    engine = create_engine(url)
-    _SQLModel.metadata.create_all(engine)

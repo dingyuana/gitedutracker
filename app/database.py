@@ -1,3 +1,5 @@
+from typing import Optional
+
 from sqlmodel import SQLModel, create_engine, Session
 from app.config import get_settings
 
@@ -72,9 +74,16 @@ def _rebuild_assessment_table(engine):
         conn.execute(text("DROP TABLE assessment_old"))
 
 
-def init_db():
+def init_db(engine_url: Optional[str] = None) -> None:
     # 确保模型已导入并注册到 SQLModel.metadata
     from app import models  # noqa: F401
+    if engine_url:
+        engine = create_engine(
+            engine_url,
+            connect_args={"check_same_thread": False} if engine_url.startswith("sqlite") else {},
+        )
+        SQLModel.metadata.create_all(engine)
+        return
     SQLModel.metadata.create_all(engine)
     _migrate_sqlite()
 

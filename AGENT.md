@@ -35,7 +35,7 @@ static/     → 静态资源（CSS/JS/图片）
 
 **依赖方向：** `main → api/middleware/scheduler → services → models → config / utils`
 
-**禁止跨层调用：** api 不得直接访问 models（必须经过 services），middleware 不得直接访问 services。
+**禁止跨层调用：** api 不得绕过 services 编写业务逻辑（SQLModel 模型的直接读写仅限路由内的简单 CRUD 组装；评分/同步/邮件等业务必须经 services），middleware 不得访问 services。
 
 ## 禁止事项
 
@@ -85,7 +85,7 @@ static/     → 静态资源（CSS/JS/图片）
 - Mock 策略：GitHub API、LLM、SMTP 必须 mock，禁止调用真实服务
 - Fixtures：使用 `conftest.py` 提供公共 fixtures（如 SQLite in-memory 数据库）
 - 每个 Iter 的测试必须与代码同步推进（RED → GREEN）
-- 当前共 **165 个测试用例**：12 个单元测试文件 + 3 个集成测试文件
+- 测试用例数以 `.venv/bin/pytest` 输出为准（本文档不写死总数，避免文档漂移）
 
 ## 迭代规则摘要
 
@@ -102,7 +102,7 @@ static/     → 静态资源（CSS/JS/图片）
 | 函数 | 文件 | 说明 |
 |------|------|------|
 | `get_settings()` | `app/config/__init__.py` | 获取全局配置单例 |
-| `init_db(engine_url)` | `app/config/__init__.py` | 创建数据库表 |
+| `init_db(engine_url)` | `app/database.py` | 创建数据库表（SQLite 含列迁移） |
 | `get_session()` | `app/database.py` | 数据库 session 生成器 |
 | `import_students(filepath, session)` | `app/services/import_service.py` | 导入学生 |
 | `import_projects(filepath, session)` | `app/services/import_service.py` | 导入项目 |

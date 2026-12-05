@@ -27,14 +27,15 @@
 ### Scenario 4: 一键今日评测
 - Given 数据库中已有学生、项目、计划数据
 - When 教师在首页点击「今日评测」按钮，或调用 `POST /run-today?date=2025-01-15`
-- Then 依次执行：GitHub 同步 → AI 评分 → 评语生成 → 权重算分 → 自动发邮件
+- Then 依次执行：GitHub 同步 → AI 评分 → 评语生成 → 权重算分
+- And 仅当显式要求时（`send_email=1` 或定时计划 `auto_send_email`）在评测完成后发送邮件，默认不发送
 - And 返回 `{"success": int, "failed": int, "details": [...]}`
 
 ### Scenario 5: AI 四维评分
 - Given 某学生某项目的当日活动数据已入库
 - When 调用 AI 评分服务
 - Then 返回 JSON：`quality_score`、`match_score`、`completion`、`schedule_status`、`comment`、`reasoning`
-- And 评语为四段式：鼓励开头 + 今日成就 + 今日问题 + 改进建议
+- And 评语为简体中文鼓励性评语（prompt 约定四段式结构：鼓励开头 + 今日成就 + 今日问题 + 改进建议），服务端校验非空且以中文为主
 
 ### Scenario 6: 权重算分
 - Given `ScoringConfig` 中配置了 `w_volume`、`w_quality`、`w_match` 和 LOC 阈值
@@ -45,14 +46,14 @@
 ### Scenario 7: 自动发邮件
 - Given AI 评分已写入 Assessment 表，status='done'，email_sent=false
 - When 触发 `send_daily_comments(target_date, session)`
-- Then 使用 smtplib 向每位学生发送鼓励邮件
-- And 邮件内容为四段式评语 + 总分
+- Then 使用 smtplib 向每位学生发送鼓励邮件（同一学生当日多项目合并为一封）
+- And 邮件正文只含评语，绝不含任何分数（硬约束，静态+渲染双层测试锁定）
 
 ### Scenario 8: LLM 失败重试
 - Given AI 评分调用失败（LLMInvalidResponse 或网络错误）
 - When 在 pipeline 中捕获异常
-- Then 落库 saved_context_json，status='failed'，next_retry_at=now+2h
-- And 后台 `retry_failed_assessments()` 会在下次运行（含下次 run_today）时尝试重试
+- Then 落库 saved_context_json，status='failed'，next_retry_at=now+2h（repo_pull 失败为 1h，attempts≥5 转 needs_manual）
+- And 后台 `retry_failed_assessments()` 由调度器每小时调用，重试 next_retry_at 到期的失败评估
 
 ### Scenario 9: 导出 xlsx
 - Given 评测已完成
@@ -68,12 +69,14 @@
 - Given `ADMIN_PASSWORD` 已配置
 - When 未登录访问页面
 - Then 返回 401
-- And `POST /api/login` 使用正确密码后可通过 session cookie 访问
+- And `POST /api/login` 使用正确密码后下发 HMAC 签名的 session cookie，仅该签名 cookie 可通过后续访问校验（伪造值必须 401）
+- And cookie 属性含 httponly/samesite=lax/max_age；明文密码比较使用常数时间比较
 
 ### Scenario 12: 定时调度
-- Given `AUTO_RUN_TIME` 已配置（cron 表达式）
-- When 应用启动
-- Then 启动 APScheduler 后台定时任务，在指定时间调用 `run_today`
+- Given 应用启动
+- Then 启动 APScheduler 后台调度器（无论 AUTO_RUN_TIME 是否配置）
+- And `AUTO_RUN_TIME` 已配置（cron 表达式）时注册每日 `run_today` job
+- And 无论是否配置，均注册失败重试 job（每小时）与定时评测计划轮询 job（每分钟）
 
 ### Scenario 13: 新增项目
 - Given 教师已登录 Web UI
@@ -214,20 +217,22 @@ class Settings(BaseSettings):
     # → bool：admin_password 非空时为 True
 
 def get_settings() -> Settings          # singleton
-def get_engine(url: str = None) -> Engine
-def init_db(engine_url: str = None) -> None
+# 注意：引擎与建表已统一收敛到 app/database.py（get_session / init_db）
 ```
 
 ### 数据模型（`app/models/__init__.py`）
 
 | 模型 | 字段 |
 |------|------|
-| `Student` | id, name, email(unique), github_repo, github_url, student_no, created_at |
-| `Project` | id, name, description, start_date, end_date, created_at |
+| `Student` | id, name, email(unique), github_repo, github_url, student_no, project_id(FK|null), created_at |
+| `Project` | id, name, description, start_date, end_date, status(active/done), created_at |
 | `DailyPlan` | id, project_id(FK), date, content, student_id(FK|null), created_at |
 | `GithubActivity` | id, student_id(FK), date, commits_count, commits_json, prs_opened, prs_merged, loc_additions, loc_deletions, status, fetched_at, saved_context_json |
-| `Assessment` | id, student_id(FK), project_id(FK), date, quality_score, match_score, volume_score, schedule_status, schedule_adjustment, total_score, comment, status, attempts, next_retry_at, saved_context_json, email_sent, created_at, evaluated_at |
+| `Assessment` | id, student_id(FK), project_id(FK), date, eval_type(diff/full), bonus_score, quality_score, match_score, volume_score, schedule_status, schedule_adjustment, total_score, comment, status, attempts, fail_reason(repo_pull/llm), next_retry_at, saved_context_json, email_sent, created_at, evaluated_at；UniqueConstraint(student_id, project_id, date, eval_type) |
 | `ScoringConfig` | id, w_volume, w_quality, w_match, loc_threshold, schedule_bonus, schedule_penalty, updated_at |
+| `LlmConfig` | id, llm_base_url, llm_api_key, llm_model, llm_context_max_chars, updated_at（单行 upsert，DB 优先于 .env） |
+| `SmtpConfig` | id, smtp_host, smtp_port, smtp_user, smtp_pass, smtp_from, updated_at（单行 upsert） |
+| `EvalSchedule` | id, target_date, eval_mode, project_id(FK|null), plan_id, only_missing, sample_size, run_at, auto_send_email, status(pending/running/done/cancelled/failed), result_json, created_at, executed_at |
 
 ### 导入服务（`app/services/import_service.py`）
 
@@ -248,6 +253,8 @@ def import_daily_plans(filepath: str, session: Session = None) -> int
 def fetch_activity(repo: str, date: date, github_token: str = None) -> dict
 # 返回 {"commits_count": int, "commits": [...], "prs_opened": int,
 #       "prs_merged": int, "loc_additions": int, "loc_deletions": int}
+# PR 为当日窗口语义：仅统计 created_at / merged_at 落在当日 UTC 窗口内的 PR，
+# 扫描上限 MAX_PULLS_SCANNED=500，防超大仓库无限翻页
 
 class GitHubError(Exception)
 class GitHubNotFoundError(GitHubError)
@@ -257,8 +264,9 @@ class GitHubPermissionError(GitHubError)
 ### GitHub 同步（`app/services/github_snapshot.py`）
 
 ```python
-def sync_day(target_date: date, session: Session = None) -> int
-# 为所有 Student 同步活动写入 GithubActivity 表，返回成功条数
+def sync_day(target_date: date, session: Session = None, students: list = None) -> int
+# 为 students（缺省全部）同步活动写入 GithubActivity 表，返回成功条数
+# 镜像优先（镜像读取不限速）；镜像失败回退 API（回退调用前限速 SYNC_INTERVAL_SECONDS）
 ```
 
 ### AI 评分服务（`app/services/ai_scoring_service.py`）
@@ -284,9 +292,13 @@ def compute_final(subscores: dict, config: ScoringConfig) -> float
 ### 评测流水线（`app/services/pipeline.py`）
 
 ```python
-def run_today(target_date: date, session: Session = None) -> dict
-# 返回 {"success": int, "failed": int, "details": [...]}
-# 串联：sync_day → 查询 DailyPlan → 对每个学生评分 → 权重算分 → 发邮件
+def run_today(target_date: date, session: Session = None, only_missing: bool = False,
+              eval_mode: str = "diff", project_id: int = None, plan_id: int = None,
+              sample_size: int = None, progress_cb=None, send_email: bool = False) -> dict
+# 返回 {"success": int, "failed": int, "skipped_existing": int, "details": [...]}
+# 串联：sync_day → 查询 DailyPlan → 对每个学生评分 → 权重算分；send_email=True 才发邮件
+# eval_mode: diff=当日变更评审；full=全项目综合评测（忽略 plan_id，每人一条 eval_type='full'）
+# 长阻塞调用：HTTP 端点必须经 run_in_threadpool 调用
 ```
 
 ### 重试服务（`app/services/retry_service.py`）
@@ -308,7 +320,8 @@ def send_daily_comments(target_date: date, session: Session = None) -> dict
 
 ```python
 def start_scheduler() -> BackgroundScheduler | None
-# AUTO_RUN_TIME 为空时返回 None，否则启动 APScheduler
+# 恒启动调度器：AUTO_RUN_TIME 有值时注册每日 run_today cron；
+# 无论是否配置均注册 retry_failed_assessments(1h) 与 run_due_schedules(1min)
 ```
 
 ### 认证中间件（`app/middleware/auth.py`）
@@ -342,7 +355,26 @@ def login_endpoint(credentials: HTTPBasicCredentials = Depends(security)) -> JSO
 | POST | `/config` | 保存权重配置 |
 | GET | `/results?date=YYYY-MM-DD` | 评测结果页 |
 | GET | `/export?date=YYYY-MM-DD&fmt=xlsx` | 导出 xlsx 下载 |
-| POST | `/run-today?date=YYYY-MM-DD` | 一键评测 |
+| POST | `/run-today?date=YYYY-MM-DD` | 一键评测（线程池执行） |
+| POST | `/students/{id}/update` | 编辑学生 |
+| POST | `/students/{id}/delete` | 删除学生（级联清理评测/活动） |
+| POST | `/students/clear` | 清空全部学生（级联） |
+| POST | `/projects/{id}/students/clear` | 清空项目下学生（级联） |
+| GET | `/projects/{id}/students` | 项目学生页 |
+| GET | `/projects/{id}/plans` | 项目计划页（Accept: json 时返回计划列表） |
+| GET | `/projects/{id}/charts` | 项目分数趋势图页 |
+| GET | `/projects/{id}/assessments` | 项目评测记录页 |
+| GET | `/projects/{id}/assessments/export` | 导出项目全部评测 xlsx |
+| POST | `/projects/{id}/assessments/delete` | 删除项目当日评测 |
+| POST | `/projects/{id}/assessments/{aid}/delete` | 删除单条评测 |
+| POST | `/projects/{id}/complete` / `reopen` | 项目完成/重开 |
+| GET/POST | `/projects/{id}/edit` | 项目编辑 |
+| GET | `/projects/{id}/eval` | 项目评测面板（含定时计划列表） |
+| POST | `/projects/{id}/run-eval` | 项目级评测：start_mode=now 走后台 job 返回 job_id；=scheduled 写 EvalSchedule |
+| GET | `/eval-progress/{job_id}` | 评测进度轮询 |
+| POST | `/eval-schedules/{id}/cancel` | 取消定时评测计划 |
+| POST | `/send-emails?date=...` | 手动发送评语邮件（幂等） |
+| POST | `/api/login` | Basic Auth 登录，下发签名 session cookie |
 
 ### 导出工具（`app/utils/export.py`）
 
