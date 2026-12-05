@@ -75,13 +75,53 @@ class TestAuthMiddleware:
                 require_auth(mock_request)
             assert exc_info.value.status_code == 401
 
-    def test_auth_pass_when_session_cookie_present(self, mock_settings_with_auth):
-        """ADMIN_PASSWORD 有值且有 session cookie 时，请求通过"""
+    def test_auth_pass_with_valid_signed_cookie(self, mock_settings_with_auth):
+        """ADMIN_PASSWORD 有值且持有正确签名的 session cookie 时，请求通过"""
         with patch("app.middleware.auth.get_settings", return_value=mock_settings_with_auth):
-            from app.middleware.auth import require_auth
-            mock_request = _make_mock_request({"session": "some-token"})
+            from app.middleware.auth import require_auth, _sign_session
+            mock_request = _make_mock_request({"session": _sign_session()})
             result = require_auth(mock_request)
             assert result is None
+
+    def test_forged_plain_cookie_value_rejected(self, mock_settings_with_auth):
+        """回归：伪造裸 cookie 值（历史绕过手法）必须 401，值必须校验签名"""
+        with patch("app.middleware.auth.get_settings", return_value=mock_settings_with_auth):
+            from app.middleware.auth import require_auth
+            mock_request = _make_mock_request({"session": "authenticated"})
+            with pytest.raises(HTTPException) as exc_info:
+                require_auth(mock_request)
+            assert exc_info.value.status_code == 401
+
+    def test_forged_signature_rejected(self, mock_settings_with_auth):
+        """值正确但签名错误（或非签名格式）的 cookie 必须 401"""
+        with patch("app.middleware.auth.get_settings", return_value=mock_settings_with_auth):
+            from app.middleware.auth import require_auth
+            for forged in ("authenticated.deadbeef", "authenticated.", ".", "x.y"):
+                mock_request = _make_mock_request({"session": forged})
+                with pytest.raises(HTTPException) as exc_info:
+                    require_auth(mock_request)
+                assert exc_info.value.status_code == 401, forged
+
+    def test_login_cookie_roundtrip_passes_auth(self, mock_settings_with_auth):
+        """登录接口下发的 cookie 必须能通过 require_auth 校验（签名闭环）"""
+        with patch("app.middleware.auth.get_settings", return_value=mock_settings_with_auth):
+            from app.middleware.auth import login_endpoint, require_auth
+            from fastapi import FastAPI
+            from fastapi.testclient import TestClient
+
+            app = FastAPI()
+            app.post("/api/login")(login_endpoint)
+            client = TestClient(app, raise_server_exceptions=False)
+
+            resp = client.post(
+                "/api/login",
+                json={"password": "testpass123"},
+                auth=("user", "testpass123"),
+            )
+            assert resp.status_code == 200
+            cookie_value = resp.cookies["session"]
+            mock_request = _make_mock_request({"session": cookie_value})
+            assert require_auth(mock_request) is None
 
     def test_login_endpoint_returns_token(self, mock_settings_with_auth):
         """POST /api/login 使用正确密码返回 session cookie"""

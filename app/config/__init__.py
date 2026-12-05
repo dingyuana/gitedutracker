@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     # Admin
     admin_password: str = ""
+    # 会话 cookie 签名密钥（留空则从 ADMIN_PASSWORD 派生；显式配置后轮换可失效全部会话）
+    secret_key: str = ""
     # Scheduler
     auto_run_time: str = ""
     # DB
