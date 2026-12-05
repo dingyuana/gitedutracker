@@ -139,7 +139,6 @@ def _run_today_full(
         except Exception:
             pass
 
-    scored_count = 0
     for student in all_students:
         agg = full_pairs.get(student.id)
         if agg is None:
@@ -147,7 +146,6 @@ def _run_today_full(
         if only_missing and (student.id, agg.project_id, target_date) in done_keys:
             skipped_existing += 1
             continue
-
         # Upsert assessment by (student_id, project_id, date, eval_type)
         assessment = session.exec(
             select(Assessment).where(
@@ -193,7 +191,7 @@ def _run_today_full(
             })
             if progress_cb:
                 try:
-                    progress_cb(scored_count + success_count + failed_count,
+                    progress_cb(success_count + failed_count,
                                 total_to_score, student.name)
                 except Exception:
                     pass
@@ -274,7 +272,7 @@ def _run_today_full(
 
         if progress_cb:
             try:
-                progress_cb(scored_count + success_count + failed_count,
+                progress_cb(success_count + failed_count,
                             total_to_score, student.name)
             except Exception:
                 pass
@@ -425,8 +423,6 @@ def _run_today_diff(
     for d in sorted({p_.date for _, p_ in pairs}):
         sync_day(d, session, students=target_students)
 
-    scored_count = 0
-
     if progress_cb and total_to_score > 0:
         try:
             progress_cb(0, total_to_score, "")
@@ -504,7 +500,7 @@ def _run_today_diff(
             })
             if progress_cb:
                 try:
-                    progress_cb(scored_count + success_count + failed_count,
+                    progress_cb(success_count + failed_count,
                                 total_to_score, student.name)
                 except Exception:
                     pass
@@ -623,7 +619,7 @@ def _run_today_diff(
 
         if progress_cb:
             try:
-                progress_cb(scored_count + success_count + failed_count,
+                progress_cb(success_count + failed_count,
                             total_to_score, student.name)
             except Exception:
                 pass

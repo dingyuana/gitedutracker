@@ -122,7 +122,7 @@ def _attempt_score(
 def retry_failed_assessments(session: Optional[Session] = None) -> int:
     """查询所有 status='failed' 且 next_retry_at <= now 的 Assessment，逐一调用 _attempt_score 重试。
 
-    返回成功重试的条数。
+    返回本次尝试重试的总条数（含失败），与 SPEC 接口契约一致。
     """
     if session is None:
         from app.database import get_session

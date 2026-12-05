@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from github import Github
 from github import GithubException
 
+from app.config import get_settings
 from app.services.mirror_service import detect_platform
 
 
@@ -38,7 +39,7 @@ def _normalize_repo(repo: str) -> str:
 
 
 def _date_to_utc_range(d: date) -> tuple[datetime, datetime]:
-    tz = ZoneInfo("Asia/Shanghai")
+    tz = ZoneInfo(get_settings().tz or "Asia/Shanghai")
     start = datetime.combine(d, datetime.min.time(), tzinfo=tz)
     end = datetime.combine(d + timedelta(days=1), datetime.min.time(), tzinfo=tz)
     return start.astimezone(timezone.utc), end.astimezone(timezone.utc)

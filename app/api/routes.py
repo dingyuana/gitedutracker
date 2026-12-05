@@ -1,6 +1,7 @@
 import datetime
 import tempfile
 from datetime import date as _date
+from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, Request, UploadFile, File, Form, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response, RedirectResponse
 from sqlmodel import Session, select, delete
@@ -899,8 +900,11 @@ async def run_today_endpoint(
     else:
         target_date = _date.today()
 
-    result = run_today(target_date, session=session, only_missing=only_missing, eval_mode=eval_mode,
-                       sample_size=sample_size, send_email=send_email)
+    # LLM/同步为长阻塞调用，必须丢线程池执行，否则会冻住整个事件循环
+    result = await run_in_threadpool(
+        run_today, target_date, session=session, only_missing=only_missing,
+        eval_mode=eval_mode, sample_size=sample_size, send_email=send_email,
+    )
 
     if str(form_data.get("redirect", "")).lower() in ("1", "true"):
         return RedirectResponse(url=f"/results?date={target_date}", status_code=303)

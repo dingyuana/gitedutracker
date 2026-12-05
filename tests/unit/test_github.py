@@ -104,6 +104,19 @@ class TestDateToUtcRange:
         assert until.day == 21
         assert until.month == 8
 
+    def test_respects_settings_tz_over_default(self, mock_date, monkeypatch):
+        """TZ 配置为 UTC 时，日期窗口必须是 UTC 自然日（回归：硬编码 Asia/Shanghai）"""
+        from app.config import Settings
+        import app.services.github_service as gs
+
+        class _UtcSettings:
+            tz = "UTC"
+
+        monkeypatch.setattr(gs, "get_settings", lambda: _UtcSettings())
+        since, until = _date_to_utc_range(mock_date)
+        assert since == datetime(2026, 8, 21, 0, 0, tzinfo=timezone.utc)
+        assert until == datetime(2026, 8, 22, 0, 0, tzinfo=timezone.utc)
+
 
 class TestFetchActivitySuccess:
 
