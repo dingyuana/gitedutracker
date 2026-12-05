@@ -10,6 +10,18 @@ from app.services.pipeline import run_today
 
 _jobs: dict = {}
 _lock = threading.Lock()
+_MAX_FINISHED_JOBS = 50
+
+
+def _prune_finished_jobs() -> None:
+    """完成任务注册表超上限时按 started_at 淘汰最旧的，进行中任务不受影响。"""
+    finished = sorted(
+        ((jid, j) for jid, j in _jobs.items()
+         if j.get("status") in ("finished", "error")),
+        key=lambda kv: kv[1].get("started_at", ""),
+    )
+    for jid, _ in finished[:max(0, len(finished) - _MAX_FINISHED_JOBS)]:
+        del _jobs[jid]
 
 
 def start_eval_job(
@@ -35,6 +47,7 @@ def start_eval_job(
             "current": "",
             "started_at": datetime_now(),
         }
+        _prune_finished_jobs()
 
     def progress_cb(done: int, total: int, current: str):
         with _lock:

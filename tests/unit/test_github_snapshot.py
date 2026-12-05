@@ -189,7 +189,8 @@ class TestSyncDayEmpty:
 
 class TestSyncPacing:
 
-    def test_sleeps_between_students(self, session):
+    def test_sleeps_before_api_fallback_calls(self, session):
+        """API 回退路径保持限速（镜像路径不需节流）"""
         from unittest.mock import patch, MagicMock
         from app.services import github_snapshot
         from app.models import Student
@@ -207,6 +208,30 @@ class TestSyncPacing:
             github_snapshot.sync_day(date(2026, 8, 21), session=session)
 
         assert mock_sleep.call_count >= 1
+
+    def test_mirror_success_does_not_pace_sleep(self, session):
+        """回归：镜像命中路径不再白等 3s/学生"""
+        from unittest.mock import patch
+        from app.services import github_snapshot
+        from app.models import Student
+        from datetime import date
+
+        s1 = Student(name='甲', email='m1@x.com', github_repo='m1/r')
+        s2 = Student(name='乙', email='m2@x.com', github_repo='m2/r')
+        session.add_all([s1, s2])
+        session.commit()
+
+        mirror_data = {"commits_count": 1, "commits": [], "prs_opened": 0,
+                       "prs_merged": 0, "loc_additions": 2, "loc_deletions": 0}
+
+        with patch.object(github_snapshot, "_fetch_via_mirror", return_value=mirror_data), \
+             patch.object(github_snapshot, "fetch_activity_for_repo") as mock_api, \
+             patch.object(github_snapshot.time, "sleep") as mock_sleep:
+            count = github_snapshot.sync_day(date(2026, 8, 21), session=session)
+
+        assert count == 2
+        mock_api.assert_not_called()
+        assert mock_sleep.call_count == 0
 
 
 class TestRateLimitRetry:

@@ -24,6 +24,9 @@ class GitHubPermissionError(GitHubError):
     pass
 
 
+MAX_PULLS_SCANNED = 500
+
+
 def _normalize_repo(repo: str) -> str:
     repo = repo.strip()
     if not repo:
@@ -93,7 +96,7 @@ def fetch_activity(repo: str, date: date, github_token: str = None) -> dict:
         })
 
     try:
-        pulls = list(gh_repo.get_pulls(state="all"))
+        pulls = list(gh_repo.get_pulls(state="all"))[:MAX_PULLS_SCANNED]
     except GithubException as e:
         import logging
         logging.getLogger(__name__).warning("PR 拉取失败 %s: %s", repo, e)
@@ -103,8 +106,21 @@ def fetch_activity(repo: str, date: date, github_token: str = None) -> dict:
         logging.getLogger(__name__).warning("PR 拉取失败 %s: %s", repo, e)
         pulls = []
 
-    prs_opened = sum(1 for p in pulls if p.state == "open")
-    prs_merged = sum(1 for p in pulls if p.state == "merged")
+    if len(pulls) >= MAX_PULLS_SCANNED:
+        import logging
+        logging.getLogger(__name__).warning(
+            "PR 数量达到扫描上限 %d，统计可能不完整: %s", MAX_PULLS_SCANNED, repo
+        )
+
+    # 日报语义：只统计当日创建/合并的 PR，而非仓库生命周期累计
+    prs_opened = sum(
+        1 for p in pulls
+        if getattr(p, "created_at", None) and since <= p.created_at <= until
+    )
+    prs_merged = sum(
+        1 for p in pulls
+        if getattr(p, "merged_at", None) and since <= p.merged_at <= until
+    )
 
     return {
         "commits_count": len(commits),

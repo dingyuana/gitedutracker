@@ -149,13 +149,19 @@ class TestFetchActivitySuccess:
         mock_commits_page = [mock_commit, mock_commit2]
         mock_repo.get_commits.return_value = mock_commits_page
 
-        # PRs
+        # PRs（当日时间窗语义：created_at/merged_at 落在窗口内才计数）
         mock_pr1 = MagicMock()
         mock_pr1.state = "merged"
+        mock_pr1.created_at = datetime(2026, 8, 21, 3, 0, tzinfo=timezone.utc)
+        mock_pr1.merged_at = datetime(2026, 8, 21, 9, 0, tzinfo=timezone.utc)
         mock_pr2 = MagicMock()
         mock_pr2.state = "open"
+        mock_pr2.created_at = datetime(2026, 8, 21, 5, 0, tzinfo=timezone.utc)
+        mock_pr2.merged_at = None
         mock_pr3 = MagicMock()
         mock_pr3.state = "closed"
+        mock_pr3.created_at = datetime(2026, 8, 10, 5, 0, tzinfo=timezone.utc)
+        mock_pr3.merged_at = None
         mock_repo.get_pulls.return_value = [mock_pr1, mock_pr2, mock_pr3]
 
         result = fetch_activity("user/repo", mock_date, github_token="fake_token")
@@ -167,7 +173,7 @@ class TestFetchActivitySuccess:
         assert result["commits"][0]["additions"] == 50
         assert result["commits"][0]["deletions"] == 10
         assert result["commits"][0]["files"] == 2
-        assert result["prs_opened"] == 1
+        assert result["prs_opened"] == 2
         assert result["prs_merged"] == 1
         assert result["loc_additions"] == 55
         assert result["loc_deletions"] == 18
@@ -212,17 +218,63 @@ class TestFetchActivitySuccess:
         mock_github.get_repo.return_value = mock_repo
         mock_repo.get_commits.return_value = MagicMock()
         mock_repo.get_commits.return_value.get_page.return_value = []
+
+        in_window = datetime(2026, 8, 21, 6, 0, tzinfo=timezone.utc)
         mock_repo.get_pulls.return_value = [
-            MagicMock(state="merged"),
-            MagicMock(state="merged"),
-            MagicMock(state="open"),
-            MagicMock(state="closed"),
+            MagicMock(state="merged", created_at=in_window,
+                      merged_at=datetime(2026, 8, 21, 7, 0, tzinfo=timezone.utc)),
+            MagicMock(state="merged", created_at=datetime(2026, 8, 20, 6, 0, tzinfo=timezone.utc),
+                      merged_at=in_window),
+            MagicMock(state="open", created_at=in_window, merged_at=None),
+            MagicMock(state="closed", created_at=in_window, merged_at=None),
         ]
 
         result = fetch_activity("user/repo", mock_date, github_token="fake_token")
 
-        assert result["prs_opened"] == 1
+        assert result["prs_opened"] == 3
         assert result["prs_merged"] == 2
+
+    @patch("app.services.github_service.Github")
+    def test_prs_outside_date_window_not_counted(self, mock_github_cls, mock_date):
+        mock_github = MagicMock()
+        mock_github_cls.return_value = mock_github
+        mock_repo = MagicMock()
+        mock_github.get_repo.return_value = mock_repo
+        mock_repo.get_commits.return_value = MagicMock()
+        mock_repo.get_commits.return_value.get_page.return_value = []
+        mock_repo.get_pulls.return_value = [
+            MagicMock(state="merged",
+                      created_at=datetime(2026, 8, 1, 6, 0, tzinfo=timezone.utc),
+                      merged_at=datetime(2026, 8, 2, 7, 0, tzinfo=timezone.utc)),
+            MagicMock(state="open",
+                      created_at=datetime(2026, 8, 1, 6, 0, tzinfo=timezone.utc),
+                      merged_at=None),
+        ]
+
+        result = fetch_activity("user/repo", mock_date, github_token="fake_token")
+
+        assert result["prs_opened"] == 0
+        assert result["prs_merged"] == 0
+
+    @patch("app.services.github_service.Github")
+    def test_prs_scan_capped(self, mock_github_cls, mock_date):
+        """PR 扫描上限：超大仓库不无限翻页"""
+        from app.services.github_service import MAX_PULLS_SCANNED
+        mock_github = MagicMock()
+        mock_github_cls.return_value = mock_github
+        mock_repo = MagicMock()
+        mock_github.get_repo.return_value = mock_repo
+        mock_repo.get_commits.return_value = MagicMock()
+        mock_repo.get_commits.return_value.get_page.return_value = []
+        in_window = datetime(2026, 8, 21, 6, 0, tzinfo=timezone.utc)
+        mock_repo.get_pulls.return_value = [
+            MagicMock(state="open", created_at=in_window, merged_at=None)
+            for _ in range(MAX_PULLS_SCANNED + 50)
+        ]
+
+        result = fetch_activity("user/repo", mock_date, github_token="fake_token")
+
+        assert result["prs_opened"] == MAX_PULLS_SCANNED
 
 
 class TestFetchActivityErrors:

@@ -48,8 +48,6 @@ def sync_day(target_date: date, session: Session = None, students: list = None) 
     success_count = 0
 
     for idx, student in enumerate(students):
-        if idx > 0:
-            time.sleep(SYNC_INTERVAL_SECONDS)
         existing_activity = session.exec(
             select(GithubActivity).where(
                 GithubActivity.student_id == student.id,
@@ -62,6 +60,8 @@ def sync_day(target_date: date, session: Session = None, students: list = None) 
         try:
             activity_data = _fetch_via_mirror(student, target_date)
             if activity_data is None:
+                # 仅 API 回退路径限速；镜像读取无 API 配额，不需要节流
+                time.sleep(SYNC_INTERVAL_SECONDS)
                 for attempt in (1, 2):
                     try:
                         activity_data = fetch_activity_for_repo(
