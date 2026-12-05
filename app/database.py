@@ -78,11 +78,11 @@ def init_db(engine_url: Optional[str] = None) -> None:
     # 确保模型已导入并注册到 SQLModel.metadata
     from app import models  # noqa: F401
     if engine_url:
-        engine = create_engine(
+        adhoc_engine = create_engine(
             engine_url,
             connect_args={"check_same_thread": False} if engine_url.startswith("sqlite") else {},
         )
-        SQLModel.metadata.create_all(engine)
+        SQLModel.metadata.create_all(adhoc_engine)
         return
     SQLModel.metadata.create_all(engine)
     _migrate_sqlite()
