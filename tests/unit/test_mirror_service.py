@@ -88,14 +88,34 @@ class TestMirrorPathSuffixStripping:
 
     @pytest.mark.parametrize("repo,expected", [
         ("https://github.com/lqs_linzh/unmanned-vehicle-project",
-         "unmanned-vehicle-project.git"),
-        ("https://github.com/a/mygit", "mygit.git"),
-        ("https://github.com/a/project.git", "project.git"),
-        ("https://github.com/a/tigg", "tigg.git"),
+         "lqs_linzh__unmanned-vehicle-project.git"),
+        ("https://github.com/a/mygit", "a__mygit.git"),
+        ("https://github.com/a/project.git", "a__project.git"),
+        ("https://github.com/a/tigg", "a__tigg.git"),
+        ("https://gitee.com/owner/repo.git", "owner__repo.git"),
+        ("owner/repo", "owner__repo.git"),
     ])
     def test_only_dot_git_suffix_stripped(self, repo, expected, mirrors_dir):
         from app.services.mirror_service import mirror_path
         assert mirror_path(repo, mirror_dir=str(mirrors_dir)).name == expected
+
+
+class TestMirrorPathOwnerCollision:
+    """回归：URL 形式必须保留 owner，不同学生同名仓库不得共用同一镜像目录。"""
+
+    def test_same_repo_name_different_owner_get_distinct_paths(self, mirrors_dir):
+        from app.services.mirror_service import mirror_path
+        alice = mirror_path("https://github.com/alice/lab", mirror_dir=str(mirrors_dir))
+        bob = mirror_path("https://github.com/bob/lab", mirror_dir=str(mirrors_dir))
+        assert alice != bob
+        assert alice.name == "alice__lab.git"
+        assert bob.name == "bob__lab.git"
+
+    def test_url_form_and_short_form_map_to_same_path(self, mirrors_dir):
+        from app.services.mirror_service import mirror_path
+        via_url = mirror_path("https://github.com/alice/lab", mirror_dir=str(mirrors_dir))
+        via_short = mirror_path("alice/lab", mirror_dir=str(mirrors_dir))
+        assert via_url == via_short
 
 
 class TestBrokenMirrorNotReusedAsCache:

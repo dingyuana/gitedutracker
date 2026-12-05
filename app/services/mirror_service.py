@@ -72,13 +72,17 @@ def _to_remote_url(repo: str) -> str:
 def mirror_path(repo: str, mirror_dir: str | None = None) -> Path:
     base = Path(mirror_dir or DEFAULT_MIRROR_DIR).resolve()
     cleaned = repo.strip().rstrip("/")
-    if "://" in cleaned or cleaned.startswith(("/", "~")) or cleaned[1:3] == ":\\":
+    if "://" in cleaned:
+        slug = _repo_slug(cleaned)
+        if not slug:
+            raise GitMirrorError(f"无法确定镜像名: {repo}")
+        return base / f"{slug.replace('/', '__')}.git"
+    if cleaned.startswith(("/", "~")) or cleaned[1:3] == ":\\":
         name = cleaned.split("://")[-1].split("/")[-1].removesuffix(".git")
         if not name:
             raise GitMirrorError(f"无法确定镜像名: {repo}")
-    else:
-        name = cleaned.removesuffix(".git").replace("/", "__")
-    return base / f"{name}.git"
+        return base / f"{name}.git"
+    return base / f"{cleaned.removesuffix('.git').replace('/', '__')}.git"
 
 
 def _has_commits(path: Path) -> bool:
