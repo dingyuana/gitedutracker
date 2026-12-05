@@ -5,7 +5,7 @@
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/backend-FastAPI-009688.svg)](https://fastapi.tiangolo.com/)
 [![SQLModel](https://img.shields.io/badge/orm-SQLModel-ff69b4.svg)](https://sqlmodel.tiangolo.com/)
-[![pytest](https://img.shields.io/badge/tests-165%20passed-brightgreen.svg)](https://pytest.org/)
+[![pytest](https://img.shields.io/badge/tests-441%20passed-brightgreen.svg)](https://pytest.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 ---
