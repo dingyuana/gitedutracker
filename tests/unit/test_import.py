@@ -63,6 +63,21 @@ class TestStudentImport:
         s = session.exec(select(Student)).first()
         assert s.name == 'Alice'
 
+    def test_import_students_tolerates_header_whitespace_and_case(self, session, tmp_path):
+        """回归：真实名册表头常见 stray 空格/大小写（如 ' GitHub 仓库'）必须可识别"""
+        from app.services.import_service import import_students
+        xlsx = str(tmp_path / "students_messy.xlsx")
+        _write_xlsx(xlsx, ['姓名', ' 邮箱 ', ' GitHub 仓库', ' 学号 '], [
+            ['范姝宏', 'fan@example.com', 'https://github.com/fan1-qie/smarting.git', '249051191037'],
+        ])
+        count = import_students(xlsx, session=session)
+        assert count == 1
+        s = session.exec(select(Student)).first()
+        assert s.name == '范姝宏'
+        assert s.email == 'fan@example.com'
+        assert s.github_repo == 'fan1-qie/smarting'
+        assert s.student_no == '249051191037'
+
     def test_import_students_missing_email_raises(self, session, tmp_path):
         from app.services.import_service import import_students
         xlsx = str(tmp_path / "students_no_email.xlsx")

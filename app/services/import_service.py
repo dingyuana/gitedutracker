@@ -28,11 +28,18 @@ PLAN_COLUMN_ALIASES = {
 }
 
 
+def _norm_header(col) -> str:
+    """表头归一化：去所有空白 + 小写，容忍 Excel 常见的 stray 空格与大小写差异"""
+    return "".join(str(col).split()).lower()
+
+
 def _normalize_columns(df: pd.DataFrame, aliases: dict) -> pd.DataFrame:
+    alias_map = {_norm_header(k): v for k, v in aliases.items()}
     col_map = {}
     for col in df.columns:
-        if col in aliases:
-            col_map[col] = aliases[col]
+        canonical = alias_map.get(_norm_header(col))
+        if canonical is not None:
+            col_map[col] = canonical
     return df.rename(columns=col_map)
 
 
@@ -95,7 +102,12 @@ def import_students(filepath: str, session: Session = None, project_id: int = No
         if repo_raw.startswith('http'):
             student_data['github_url'] = repo_raw
         if 'student_no' in df.columns and not pd.isna(row.get('student_no')):
-            student_data['student_no'] = str(row['student_no']).strip()
+            no = row['student_no']
+            # Excel 数值单元格经 pandas 读成 float，去掉尾随 .0
+            if isinstance(no, float) and no.is_integer():
+                student_data['student_no'] = str(int(no))
+            else:
+                student_data['student_no'] = str(no).strip()
         if project_id is not None:
             student_data['project_id'] = project_id
         existing = session.exec(
