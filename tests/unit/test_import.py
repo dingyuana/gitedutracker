@@ -78,6 +78,19 @@ class TestStudentImport:
         assert s.github_repo == 'fan1-qie/smarting'
         assert s.student_no == '249051191037'
 
+    def test_import_students_github_addr_alias(self, session, tmp_path):
+        """回归：真实名册表头 'github地址' 变体（24应物二班.xlsx）必须可识别"""
+        from app.services.import_service import import_students
+        xlsx = str(tmp_path / "students_addr.xlsx")
+        _write_xlsx(xlsx, ['姓名', '学号', 'github地址', '邮箱'], [
+            ['王佳旭', '249051191036', 'https://github.com/wjx12345618/smartring.git', '212276145@qq.com'],
+        ])
+        count = import_students(xlsx, session=session)
+        assert count == 1
+        s = session.exec(select(Student)).first()
+        assert s.github_repo == 'wjx12345618/smartring'
+        assert s.github_url == 'https://github.com/wjx12345618/smartring.git'
+
     def test_import_students_missing_email_raises(self, session, tmp_path):
         from app.services.import_service import import_students
         xlsx = str(tmp_path / "students_no_email.xlsx")

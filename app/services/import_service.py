@@ -8,7 +8,7 @@ from app.services.github_service import _normalize_repo
 STUDENT_COLUMN_ALIASES = {
     '学生姓名': 'name', 'student_name': 'name', '姓名': 'name',
     'github仓库': 'github_repo', 'github_repo': 'github_repo', '仓库地址': 'github_repo',
-    'github仓库地址': 'github_repo',
+    'github仓库地址': 'github_repo', 'github地址': 'github_repo',
     '邮箱': 'email', 'email': 'email', '个人邮箱地址': 'email',
     '学号': 'student_no', 'student_no': 'student_no',
 }
