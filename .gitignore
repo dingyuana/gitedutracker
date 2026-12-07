@@ -43,4 +43,7 @@ node_modules/
 
 # OS
 .DS_Store
-学生名单*.xlsx
+
+# Excel 名册/成绩单（含学生隐私，不入库；测试夹具除外）
+*.xlsx
+!tests/fixtures/*.xlsx
