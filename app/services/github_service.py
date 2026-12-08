@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import urlparse
@@ -26,6 +27,9 @@ class GitHubPermissionError(GitHubError):
 
 MAX_PULLS_SCANNED = 500
 
+# SCP 风格 SSH 地址：git@github.com:owner/repo（owner 前可有可无的斜杠）
+_SSH_RE = re.compile(r"^git@[^:]+:/?(?P<owner>[^/]+)/(?P<name>.+)$")
+
 
 def _normalize_repo(repo: str) -> str:
     repo = repo.strip()
@@ -33,6 +37,9 @@ def _normalize_repo(repo: str) -> str:
         raise GitHubError("Empty repository name")
     if repo.endswith(".git"):
         repo = repo[:-4]
+    m = _SSH_RE.match(repo)
+    if m:
+        return f"{m.group('owner')}/{m.group('name')}"
     if repo.startswith("http"):
         parts = urlparse(repo).path.rstrip("/").split("/")
         if len(parts) < 2:

@@ -66,6 +66,13 @@ class TestNormalizeRepo:
     def test_owner_repo_with_git_suffix(self):
         assert _normalize_repo("user/repo.git") == "user/repo"
 
+    def test_ssh_scp_format_normalized_to_owner_repo(self):
+        """回归：SSH 格式（git@github.com:owner/repo.git）必须归一化，否则镜像克隆失败"""
+        assert _normalize_repo("git@github.com:zgnmxbh/1025Yizzy_STM32_study.git") == "zgnmxbh/1025Yizzy_STM32_study"
+
+    def test_ssh_scp_with_leading_slash(self):
+        assert _normalize_repo("git@github.com:/YuTaoTThh/24YuTao_STM32") == "YuTaoTThh/24YuTao_STM32"
+
     def test_url_format_with_trailing_slash(self):
         assert _normalize_repo("https://github.com/user/repo/") == "user/repo"
 
