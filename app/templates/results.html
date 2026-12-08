@@ -50,19 +50,22 @@ function sendEmails(d) {
 }
 </script>
 {% set STATUS_CN = {'ontime': '正常', 'ahead': '超前', 'behind': '滞后'} %}
+{% set FAIL_CN = {'repo_pull': '仓库地址问题', 'llm': 'AI 服务连不通'} %}
 {% if date %}
 <div class="card">
     <h3>{{ date }} 评测结果</h3>
     {% if assessments %}
     <table>
         <thead>
-            <tr><th>学生</th><th>项目</th><th>代码量分</th><th>质量分</th><th>匹配分</th><th>加分</th><th>进度状态</th><th>进度调整</th><th>总分</th><th>评语</th></tr>
+            <tr><th>学生</th><th>项目</th><th>状态</th><th>失败原因</th><th>代码量分</th><th>质量分</th><th>匹配分</th><th>加分</th><th>进度状态</th><th>进度调整</th><th>总分</th><th>评语</th></tr>
         </thead>
         <tbody>
             {% for item in assessments %}
             <tr>
                 <td>{{ item.student.name }}</td>
                 <td>{{ item.project.name }}</td>
+                <td>{% if item.assessment.status == 'failed' %}<span style="color:#d93025">❌ 失败</span>{% elif item.assessment.status == 'needs_manual' %}<span style="color:#e37400">⚠️ 需人工</span>{% else %}<span style="color:#188038">✅ 完成</span>{% endif %}</td>
+                <td>{{ FAIL_CN.get(item.assessment.fail_reason, item.assessment.fail_reason) if item.assessment.fail_reason else "—" }}</td>
                 <td>{{ item.assessment.volume_score if item.assessment.volume_score is not none else "—" }}</td>
                 <td>{{ item.assessment.quality_score if item.assessment.quality_score is not none else "—" }}</td>
                 <td>{{ item.assessment.match_score if item.assessment.match_score is not none else "—" }}</td>

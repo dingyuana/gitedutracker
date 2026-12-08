@@ -23,6 +23,12 @@ from app.services.mirror_service import extract_day_activity, extract_snapshot, 
 _run_lock = threading.Lock()
 
 
+def _llm_failure_comment(target_date, exc: Exception) -> str:
+    if "connection" in str(exc).lower():
+        return f"{target_date} AI 评分服务连不通（网络阻断或接口不可达），已安排自动重试。"
+    return f"{target_date} AI 评分服务响应异常（{type(exc).__name__}），已安排自动重试。"
+
+
 def _student_repo(student) -> str:
     """优先返回完整仓库 URL（含 github/gitee 平台信息），缺失时退回 owner/repo。"""
     return student.github_url or student.github_repo
@@ -181,6 +187,7 @@ def _run_today_full(
                 ensure_ascii=False,
             )
             arm_retry(assessment, "repo_pull")
+            assessment.comment = f"{target_date} 仓库地址问题：仓库无法读取或代码提取失败，请核对 GitHub 地址。"
             failed_count += 1
             details.append({
                 "student_id": student.id,
@@ -238,6 +245,8 @@ def _run_today_full(
 
         except LLMInvalidResponse as e:
             assessment.status = "failed"
+            assessment.fail_reason = "llm"
+            assessment.comment = f"{target_date} AI 评分服务响应异常（返回内容无法解析），已安排自动重试。"
             assessment.saved_context_json = json.dumps(context, ensure_ascii=False)
             assessment.next_retry_at = datetime.now(timezone.utc) + timedelta(hours=2)
             assessment.schedule_status = "ontime"
@@ -257,6 +266,8 @@ def _run_today_full(
                 "评分异常 student=%s: %s", student.name, e
             )
             assessment.status = "failed"
+            assessment.fail_reason = "llm"
+            assessment.comment = _llm_failure_comment(target_date, e)
             assessment.saved_context_json = json.dumps(context, ensure_ascii=False)
             assessment.next_retry_at = datetime.now(timezone.utc) + timedelta(hours=2)
             assessment.schedule_status = "ontime"
@@ -441,9 +452,9 @@ def _run_today_diff(
         ).first()
 
         if activity is None or activity.status != "ok":
-            reason = "GitHub 同步失败，无法获取代码活动数据"
+            reason = "无法获取代码活动数据"
             if activity and activity.status == "failed":
-                reason = "GitHub 同步失败（仓库不存在、无权限或网络异常）"
+                reason = "仓库不存在或无权限访问"
             assessment = session.exec(
                 select(Assessment).where(
                     Assessment.student_id == student.id,
@@ -456,11 +467,12 @@ def _run_today_diff(
                 assessment = Assessment(student_id=student.id, project_id=plan.project_id, date=plan.date)
                 session.add(assessment)
             assessment.status = "failed"
+            assessment.fail_reason = "repo_pull"
             assessment.total_score = 0
             assessment.quality_score = 0
             assessment.match_score = 0
             assessment.schedule_status = "ontime"
-            assessment.comment = f"{plan.date} {reason}。"
+            assessment.comment = f"{plan.date} 仓库地址问题：{reason}，请核对 GitHub 地址。"
             assessment.evaluated_at = datetime.now(timezone.utc)
             session.commit()
             failed_count += 1
@@ -585,6 +597,8 @@ def _run_today_diff(
 
         except LLMInvalidResponse as e:
             assessment.status = "failed"
+            assessment.fail_reason = "llm"
+            assessment.comment = f"{plan.date} AI 评分服务响应异常（返回内容无法解析），已安排自动重试。"
             assessment.saved_context_json = json.dumps(context, ensure_ascii=False)
             assessment.next_retry_at = datetime.now(timezone.utc) + timedelta(hours=2)
             assessment.schedule_status = "ontime"
@@ -604,6 +618,8 @@ def _run_today_diff(
                 "评分异常 student=%s: %s", student.name, e
             )
             assessment.status = "failed"
+            assessment.fail_reason = "llm"
+            assessment.comment = _llm_failure_comment(plan.date, e)
             assessment.saved_context_json = json.dumps(context, ensure_ascii=False)
             assessment.next_retry_at = datetime.now(timezone.utc) + timedelta(hours=2)
             assessment.schedule_status = "ontime"

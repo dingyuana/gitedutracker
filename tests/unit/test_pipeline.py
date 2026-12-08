@@ -808,6 +808,98 @@ class TestLLMTimeoutResilience:
         assert all(a.next_retry_at is not None for a in failed_rows)
 
 
+class TestFailureReasonLabeling:
+    """失败记录必须落 fail_reason + 可读 comment，让结果页/导出分清「仓库地址问题」与「AI 服务连不通」"""
+
+    @patch("app.services.pipeline.send_daily_comments")
+    @patch("app.services.pipeline.score_student")
+    @patch("app.services.pipeline.sync_day")
+    def test_llm_connection_error_records_llm_reason(self, mock_sync_day, mock_score_student,
+                                                     mock_send_daily, session, seed_data, mock_settings):
+        from app.services.pipeline import run_today
+        mock_sync_day.return_value = 2
+        mock_score_student.side_effect = ConnectionError("Connection error.")
+        mock_send_daily.return_value = None
+
+        run_today(seed_data['target'], session=session, eval_mode="diff")
+
+        failed = [a for a in session.exec(
+            select(Assessment).where(Assessment.date == seed_data['target'])).all()
+            if a.status == "failed"]
+        assert failed
+        for a in failed:
+            assert a.fail_reason == "llm"
+            assert "连不通" in (a.comment or "")
+
+    @patch("app.services.pipeline.send_daily_comments")
+    @patch("app.services.pipeline.score_student")
+    @patch("app.services.pipeline.sync_day")
+    def test_llm_invalid_response_records_llm_reason(self, mock_sync_day, mock_score_student,
+                                                     mock_send_daily, session, seed_data, mock_settings):
+        from app.services.pipeline import run_today
+        from app.services.ai_scoring_service import LLMInvalidResponse
+        mock_sync_day.return_value = 2
+        mock_score_student.side_effect = LLMInvalidResponse("无法解析")
+        mock_send_daily.return_value = None
+
+        run_today(seed_data['target'], session=session, eval_mode="diff")
+
+        failed = [a for a in session.exec(
+            select(Assessment).where(Assessment.date == seed_data['target'])).all()
+            if a.status == "failed"]
+        assert failed
+        for a in failed:
+            assert a.fail_reason == "llm"
+            assert "异常" in (a.comment or "")
+
+    @patch("app.services.pipeline.send_daily_comments")
+    @patch("app.services.pipeline.score_student")
+    @patch("app.services.pipeline.sync_day")
+    def test_sync_failed_activity_records_repo_pull_reason(self, mock_sync_day, mock_score_student,
+                                                           mock_send_daily, session, seed_data, mock_settings):
+        from app.services.pipeline import run_today
+        for act in session.exec(select(GithubActivity).where(
+                GithubActivity.date == seed_data['target'])).all():
+            act.status = "failed"
+            session.add(act)
+        session.commit()
+        mock_sync_day.return_value = 2
+        mock_send_daily.return_value = None
+
+        run_today(seed_data['target'], session=session, eval_mode="diff")
+
+        failed = [a for a in session.exec(
+            select(Assessment).where(Assessment.date == seed_data['target'])).all()
+            if a.status == "failed"]
+        assert failed
+        for a in failed:
+            assert a.fail_reason == "repo_pull"
+            assert "地址" in (a.comment or "")
+        mock_score_student.assert_not_called()
+
+    @patch("app.services.pipeline.send_daily_comments")
+    @patch("app.services.pipeline.score_student")
+    @patch("app.services.pipeline.sync_day")
+    @patch("app.services.pipeline._build_full_context")
+    def test_full_mode_extraction_error_records_repo_pull_reason(self, mock_ctx, mock_sync_day, mock_score_student,
+                                                                 mock_send_daily, session, seed_data, mock_settings):
+        from app.services.pipeline import run_today, CodeExtractionError
+        mock_ctx.side_effect = CodeExtractionError("无法读取仓库 zs/myrepo: git boom")
+        mock_sync_day.return_value = 1
+        mock_send_daily.return_value = None
+
+        run_today(seed_data['target'], session=session, eval_mode="full")
+
+        failed = [a for a in session.exec(
+            select(Assessment).where(Assessment.date == seed_data['target'])).all()
+            if a.status == "failed"]
+        assert failed
+        for a in failed:
+            assert a.fail_reason == "repo_pull"
+            assert "地址" in (a.comment or "")
+            assert a.next_retry_at is not None
+
+
 class TestSampleSize:
 
     @patch("app.services.pipeline.send_daily_comments")

@@ -24,7 +24,7 @@ def session(engine):
 
 
 def _insert_fixture_data(session):
-    student = Student(name='张三', email='zhangsan@example.com', github_repo='zhangsan/myproject')
+    student = Student(name='张三', student_no='249051191001', email='zhangsan@example.com', github_repo='zhangsan/myproject')
     project = Project(name='Python入门')
     session.add_all([student, project])
     session.commit()
@@ -68,9 +68,9 @@ class TestExportDaily:
         assert isinstance(result, bytes)
         df = pd.read_excel(io.BytesIO(result), engine='openpyxl')
         expected_cols = [
-            '日期', '学生姓名', '邮箱', 'GitHub仓库', '项目名称',
+            '日期', '学生姓名', '学号', '邮箱', 'GitHub仓库', '项目名称',
             '代码增', '代码删', '代码量分', '质量分', '匹配分', '加分',
-            '进度状态', '进度调整', '总分', '评语'
+            '进度状态', '进度调整', '总分', '评语', '状态', '失败原因'
         ]
         assert list(df.columns) == expected_cols
         assert len(df) == 0
@@ -81,9 +81,9 @@ class TestExportDaily:
         result = export_daily(date(2026, 8, 21), session=session)
         df = pd.read_excel(io.BytesIO(result), engine='openpyxl')
         expected_cols = [
-            '日期', '学生姓名', '邮箱', 'GitHub仓库', '项目名称',
+            '日期', '学生姓名', '学号', '邮箱', 'GitHub仓库', '项目名称',
             '代码增', '代码删', '代码量分', '质量分', '匹配分', '加分',
-            '进度状态', '进度调整', '总分', '评语'
+            '进度状态', '进度调整', '总分', '评语', '状态', '失败原因'
         ]
         assert list(df.columns) == expected_cols
 
@@ -91,12 +91,15 @@ class TestExportDaily:
         _insert_fixture_data(session)
         from app.utils.export import export_daily
         result = export_daily(date(2026, 8, 21), session=session)
-        df = pd.read_excel(io.BytesIO(result), engine='openpyxl')
+        df = pd.read_excel(io.BytesIO(result), engine='openpyxl', dtype={'学号': str})
         assert len(df) == 1
         row = df.iloc[0]
         assert row['日期'] == '2026-08-21'
         assert row['学生姓名'] == '张三'
+        assert str(row['学号']) == '249051191001'
         assert row['邮箱'] == 'zhangsan@example.com'
+        assert row['状态'] == '完成'
+        assert pd.isna(row['失败原因'])
         assert row['GitHub仓库'] == 'zhangsan/myproject'
         assert row['项目名称'] == 'Python入门'
         assert row['代码增'] == 50
@@ -174,6 +177,33 @@ class TestExportDaily:
         df = pd.read_excel(io.BytesIO(result), engine='openpyxl')
         assert len(df) == 1
         assert df.iloc[0]['学生姓名'] == '张三'
+
+
+class TestFailedRowsExport:
+
+    def test_failed_rows_included_with_reason(self, session):
+        """失败记录也要出现在导出里，并标注「AI 服务连不通 / 仓库地址问题」，便于教师分辨"""
+        llm_fail = Student(name='失败生', student_no='249051191099', email='f@e.com', github_repo='f/r')
+        repo_fail = Student(name='地址错', student_no='249051191098', email='g@e.com', github_repo='g/r')
+        project = Project(name='项目F')
+        session.add_all([llm_fail, repo_fail, project])
+        session.commit()
+        session.add_all([
+            Assessment(student_id=llm_fail.id, project_id=project.id, date=date(2026, 8, 21),
+                       status='failed', fail_reason='llm', comment='AI 评分服务连不通'),
+            Assessment(student_id=repo_fail.id, project_id=project.id, date=date(2026, 8, 21),
+                       status='failed', fail_reason='repo_pull', comment='仓库地址问题'),
+        ])
+        session.commit()
+
+        from app.utils.export import export_daily
+        df = pd.read_excel(io.BytesIO(export_daily(date(2026, 8, 21), session=session)),
+                           engine='openpyxl')
+        assert len(df) == 2
+        by_name = df.set_index('学生姓名')
+        assert by_name.loc['失败生', '状态'] == '失败'
+        assert by_name.loc['失败生', '失败原因'] == 'AI 服务连不通'
+        assert by_name.loc['地址错', '失败原因'] == '仓库地址问题'
 
 
 class TestAllScoreDimensionsExported:

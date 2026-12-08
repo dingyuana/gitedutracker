@@ -24,8 +24,8 @@ def session(engine):
 
 
 def _insert_fixture(session):
-    s1 = Student(name='张三', email='zs@example.com', github_repo='zs/repo')
-    s2 = Student(name='李四', email='ls@example.com', github_repo='ls/repo')
+    s1 = Student(name='张三', student_no='249051191001', email='zs@example.com', github_repo='zs/repo')
+    s2 = Student(name='李四', student_no='249051191002', email='ls@example.com', github_repo='ls/repo')
     p1 = Project(name='项目A')
     session.add_all([s1, s2, p1])
     session.commit()
@@ -71,10 +71,12 @@ class TestExportProjectAssessments:
         from app.utils.export import export_project_assessments
         result = export_project_assessments(p1.id, session=session)
         df = pd.read_excel(io.BytesIO(result), sheet_name='分数总览',
-                           index_col=0, engine='openpyxl')
+                           index_col=0, engine='openpyxl', dtype={'学号': str})
         # 每名学生一行（含平均分列），另有「每日平均」行
         assert {'张三', '李四', '每日平均'} <= set(df.index)
         assert '平均分' in df.columns
+        assert '学号' in df.columns
+        assert str(df.loc['张三', '学号']) == '249051191001'
         assert '2026-08-20' in df.columns
         assert '2026-08-21' in df.columns
         # 单元格 = 总分
@@ -94,9 +96,10 @@ class TestExportProjectAssessments:
         from app.utils.export import export_project_assessments
         result = export_project_assessments(p1.id, session=session)
         df = pd.read_excel(io.BytesIO(result), sheet_name='2026-08-20',
-                           engine='openpyxl')
-        assert list(df.columns) == ['学生姓名', '代码量分', '质量分', '匹配分', '加分',
+                           engine='openpyxl', dtype={'学号': str})
+        assert list(df.columns) == ['学号', '学生姓名', '代码量分', '质量分', '匹配分', '加分',
                                  '进度状态', '进度调整', '总分', '评语']
+        assert str(df[df['学生姓名'] == '张三'].iloc[0]['学号']) == '249051191001'
         assert len(df) == 2
         row = df[df['学生姓名'] == '张三'].iloc[0]
         assert row['质量分'] == pytest.approx(8.0)
@@ -146,4 +149,4 @@ class TestExportProjectAssessments:
         assert xl.sheet_names == ['分数总览']
         df = pd.read_excel(io.BytesIO(result), sheet_name='分数总览',
                            engine='openpyxl')
-        assert list(df.columns)[:2] == ['学生姓名', '平均分']
+        assert list(df.columns)[:2] == ['学号', '学生姓名']

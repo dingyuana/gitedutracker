@@ -310,7 +310,7 @@ def project_detail_page(
     ).all()
     by_date: dict = {}
     for a in assessments:
-        if a.status not in ("done", "failed"):
+        if a.status not in ("done", "failed", "needs_manual"):
             continue
         student = session.get(Student, a.student_id)
         by_date.setdefault(a.date, []).append({
@@ -318,6 +318,7 @@ def project_detail_page(
             "total_score": a.total_score,
             "comment": a.comment,
             "status": a.status,
+            "fail_reason": a.fail_reason,
         })
     date_plan_map = {p.date: p.content for p in plans}
     assessments_by_date = [
@@ -460,7 +461,7 @@ def _load_assessments(session, project_id):
     ).all()
     by_date: dict = {}
     for a in assessments:
-        if a.status not in ("done", "failed"):
+        if a.status not in ("done", "failed", "needs_manual"):
             continue
         student = session.get(Student, a.student_id)
         by_date.setdefault(a.date, []).append({
@@ -469,6 +470,7 @@ def _load_assessments(session, project_id):
             "total_score": a.total_score,
             "comment": a.comment,
             "status": a.status,
+            "fail_reason": a.fail_reason,
         })
     return [
         (d, items, date_plan_map.get(d, ""))
