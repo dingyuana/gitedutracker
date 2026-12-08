@@ -88,6 +88,8 @@ def _attempt_score(
                 return False
 
             assessment.status = "done"
+            assessment.fail_reason = None
+            assessment.next_retry_at = None
             assessment.quality_score = subscores.get("quality_score")
             assessment.match_score = subscores.get("match_score")
             assessment.volume_score = derive_volume_score(engine_input, config)

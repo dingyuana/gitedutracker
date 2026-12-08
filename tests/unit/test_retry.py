@@ -94,6 +94,7 @@ def failed_assessment(session, seed_data):
         project_id=seed_data['p1'].id,
         date=date(2026, 8, 21),
         status='failed',
+        fail_reason='llm',
         next_retry_at=now - timedelta(hours=1),  # expired → eligible for retry
         saved_context_json=json.dumps(ctx, ensure_ascii=False),
         attempts=1,
@@ -179,6 +180,8 @@ class TestReaperSuccessAfterTimeAdvance:
         assert failed_assessment.match_score == 90
         assert failed_assessment.total_score is not None
         assert failed_assessment.evaluated_at is not None
+        assert failed_assessment.fail_reason is None
+        assert failed_assessment.next_retry_at is None
 
 
 class TestReaperAlwaysFailsKeepsFailed:

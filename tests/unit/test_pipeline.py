@@ -530,6 +530,37 @@ class TestOnlyMissingScope:
         }
         assert (seed_data['s1'].id, seed_data['p1'].id) in done_pairs
 
+    @patch("app.services.pipeline.send_daily_comments")
+    @patch("app.services.pipeline.score_student")
+    @patch("app.services.pipeline.sync_day")
+    def test_success_clears_stale_retry_fields(self, mock_sync_day, mock_score_student,
+                                               mock_send_daily, session, seed_data,
+                                               mock_settings, mock_ai_response):
+        """重评成功后必须清掉上次失败的 fail_reason/next_retry_at，否则页面仍显示失败原因。"""
+        from app.services.pipeline import run_today
+        target = seed_data['target']
+        stale = Assessment(
+            student_id=seed_data['s1'].id,
+            project_id=seed_data['p1'].id,
+            date=target,
+            status="failed",
+            fail_reason="llm",
+            attempts=2,
+            next_retry_at=datetime.now(timezone.utc),
+        )
+        session.add(stale)
+        session.commit()
+        mock_sync_day.return_value = 2
+        mock_score_student.return_value = mock_ai_response
+        mock_send_daily.return_value = None
+
+        run_today(target, session=session, only_missing=True)
+
+        session.refresh(stale)
+        assert stale.status == "done"
+        assert stale.fail_reason is None
+        assert stale.next_retry_at is None
+
 
 class TestEvalModes:
 

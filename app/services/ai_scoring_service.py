@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from openai import OpenAI
@@ -215,6 +216,34 @@ def _validate_response(data: dict, is_full: bool = False) -> dict:
     return data
 
 
+_RETRY_DELAYS = (15, 30, 60)
+
+
+def _create_completion(client, kwargs: dict):
+    """调用 chat.completions.create，兼容供应商差异。
+
+    免费档高峰常返回 429，需退避重试；不同供应商对 response_format / thinking
+    参数的支持不一致，遇到不支持的参数时剥离后重试。
+    """
+    rate_limit_hits = 0
+    while True:
+        try:
+            return client.chat.completions.create(**kwargs)
+        except Exception as e:
+            message = str(e)
+            if "429" in message and rate_limit_hits < len(_RETRY_DELAYS):
+                time.sleep(_RETRY_DELAYS[rate_limit_hits])
+                rate_limit_hits += 1
+                continue
+            if "response_format" in message and "response_format" in kwargs:
+                kwargs = {k: v for k, v in kwargs.items() if k != "response_format"}
+                continue
+            if "thinking" in message and "extra_body" in kwargs:
+                kwargs = {k: v for k, v in kwargs.items() if k != "extra_body"}
+                continue
+            raise
+
+
 def score_student(context: dict[str, Any], settings: Settings) -> dict:
     """调用 OpenAI 兼容 API 对学生当日活动进行 AI 评分。
 
@@ -244,14 +273,18 @@ def score_student(context: dict[str, Any], settings: Settings) -> dict:
 
     client = OpenAI(base_url=settings.llm_base_url, api_key=settings.llm_api_key,
                     timeout=180.0, max_retries=1)
-    response = client.chat.completions.create(
-        model=settings.llm_model,
-        messages=[
-            {"role": "system", "content": FULL_SYSTEM_PROMPT if is_full else SYSTEM_PROMPT},
-            {"role": "user", "content": user_message},
-        ],
-        response_format={"type": "json_object"},
-    )
+    messages = [
+        {"role": "system", "content": FULL_SYSTEM_PROMPT if is_full else SYSTEM_PROMPT},
+        {"role": "user", "content": user_message},
+    ]
+    kwargs = {
+        "model": settings.llm_model,
+        "messages": messages,
+        "max_tokens": 4000,
+        "response_format": {"type": "json_object"},
+        "extra_body": {"thinking": {"type": "disabled"}},
+    }
+    response = _create_completion(client, kwargs)
 
     raw = response.choices[0].message.content
     if raw is None:

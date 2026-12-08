@@ -151,6 +151,107 @@ class TestScoreStudentSuccess:
         assert result["completion"] is True
 
 
+class TestResponseFormatFallback:
+
+    @patch("app.services.ai_scoring_service.OpenAI")
+    def test_retries_without_response_format_when_unsupported(self, mock_openai_cls, settings, valid_context, mock_openai_response):
+        """部分 OpenAI 兼容供应商（如火山方舟）不支持 json_object，应去掉该参数重试一次"""
+        mock_client = MagicMock()
+        mock_openai_cls.return_value = mock_client
+
+        ok_response = MagicMock()
+        ok_response.choices = [MagicMock()]
+        ok_response.choices[0].message.content = json.dumps(mock_openai_response)
+
+        mock_client.chat.completions.create.side_effect = [
+            Exception("The parameter `response_format.type` specified in the request are not valid: "
+                      "`json_object` is not supported by this model."),
+            ok_response,
+        ]
+
+        result = score_student(valid_context, settings)
+
+        assert result["quality_score"] == mock_openai_response["quality_score"]
+        assert mock_client.chat.completions.create.call_count == 2
+        assert "response_format" not in mock_client.chat.completions.create.call_args[1]
+
+    @patch("app.services.ai_scoring_service.OpenAI")
+    def test_other_errors_still_propagate(self, mock_openai_cls, settings, valid_context):
+        mock_client = MagicMock()
+        mock_openai_cls.return_value = mock_client
+        mock_client.chat.completions.create.side_effect = Exception("Connection error.")
+
+        with pytest.raises(Exception, match="Connection error"):
+            score_student(valid_context, settings)
+        assert mock_client.chat.completions.create.call_count == 1
+
+
+class TestProviderCompatibility:
+
+    @patch("app.services.ai_scoring_service.time.sleep")
+    @patch("app.services.ai_scoring_service.OpenAI")
+    def test_backs_off_on_429_and_succeeds(self, mock_openai_cls, mock_sleep, settings,
+                                           valid_context, mock_openai_response):
+        """智谱免费档高峰期频繁 429，应退避重试而不是直接判失败。"""
+        mock_client = MagicMock()
+        mock_openai_cls.return_value = mock_client
+
+        ok_response = MagicMock()
+        ok_response.choices = [MagicMock()]
+        ok_response.choices[0].message.content = json.dumps(mock_openai_response)
+
+        mock_client.chat.completions.create.side_effect = [
+            Exception("Error code: 429 - {'error': {'code': '1305', 'message': '该模型当前访问量过大'}}"),
+            Exception("Error code: 429 - {'error': {'code': '1305', 'message': '该模型当前访问量过大'}}"),
+            ok_response,
+        ]
+
+        result = score_student(valid_context, settings)
+
+        assert result["quality_score"] == mock_openai_response["quality_score"]
+        assert mock_client.chat.completions.create.call_count == 3
+        assert mock_sleep.call_count == 2
+
+    @patch("app.services.ai_scoring_service.OpenAI")
+    def test_drops_thinking_param_when_unsupported(self, mock_openai_cls, settings,
+                                                   valid_context, mock_openai_response):
+        """非智谱供应商不认 thinking 参数时，去掉 extra_body 再试一次。"""
+        mock_client = MagicMock()
+        mock_openai_cls.return_value = mock_client
+
+        ok_response = MagicMock()
+        ok_response.choices = [MagicMock()]
+        ok_response.choices[0].message.content = json.dumps(mock_openai_response)
+
+        mock_client.chat.completions.create.side_effect = [
+            Exception("The parameter `thinking` specified in the request is not valid"),
+            ok_response,
+        ]
+
+        result = score_student(valid_context, settings)
+
+        assert result["quality_score"] == mock_openai_response["quality_score"]
+        second_kwargs = mock_client.chat.completions.create.call_args[1]
+        assert "extra_body" not in second_kwargs
+
+    @patch("app.services.ai_scoring_service.OpenAI")
+    def test_sends_max_tokens_for_reasoning_models(self, mock_openai_cls, settings,
+                                                   valid_context, mock_openai_response):
+        """思考模型会先输出 reasoning，max_tokens 太小会把 JSON 截断。"""
+        mock_client = MagicMock()
+        mock_openai_cls.return_value = mock_client
+
+        ok_response = MagicMock()
+        ok_response.choices = [MagicMock()]
+        ok_response.choices[0].message.content = json.dumps(mock_openai_response)
+        mock_client.chat.completions.create.return_value = ok_response
+
+        score_student(valid_context, settings)
+
+        kwargs = mock_client.chat.completions.create.call_args[1]
+        assert kwargs["max_tokens"] >= 2000
+
+
 class TestLLMInvalidResponseMissingField:
 
     @patch("app.services.ai_scoring_service.OpenAI")

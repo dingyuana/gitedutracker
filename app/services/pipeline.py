@@ -224,6 +224,8 @@ def _run_today_full(
             total_score = compute_final(engine_input, config)
 
             assessment.status = "done"
+            assessment.fail_reason = None
+            assessment.next_retry_at = None
             assessment.quality_score = subscores.get("quality_score")
             assessment.match_score = subscores.get("match_score")
             assessment.volume_score = derive_volume_score(engine_input, config)
@@ -495,6 +497,8 @@ def _run_today_diff(
                 assessment = Assessment(student_id=student.id, project_id=plan.project_id, date=plan.date)
                 session.add(assessment)
             assessment.status = "done"
+            assessment.fail_reason = None
+            assessment.next_retry_at = None
             assessment.total_score = 0
             assessment.quality_score = 0
             assessment.match_score = 0
@@ -577,6 +581,8 @@ def _run_today_diff(
             total_score = compute_final(engine_input, config)
 
             assessment.status = "done"
+            assessment.fail_reason = None
+            assessment.next_retry_at = None
             assessment.quality_score = subscores.get("quality_score")
             assessment.match_score = subscores.get("match_score")
             assessment.volume_score = derive_volume_score(engine_input, config)
