@@ -48,6 +48,30 @@ def mock_activity_result():
     }
 
 
+class TestMirrorFailureFallsBackToApi:
+
+    @patch("app.services.github_snapshot.time.sleep")
+    @patch("app.services.github_snapshot.fetch_activity_for_repo")
+    @patch("app.services.github_snapshot._mirror_extract")
+    def test_mirror_error_uses_api_and_saves_commits(self, mock_mirror, mock_fetch, mock_sleep,
+                                                     session, students, mock_activity_result):
+        """镜像更新失败抛错时必须回退 GitHub API，而不是记 0 提交。"""
+        from app.services.github_snapshot import sync_day
+        mock_mirror.side_effect = Exception("镜像更新失败，缓存可能不含当日数据")
+        mock_fetch.return_value = mock_activity_result
+
+        result = sync_day(date(2026, 12, 9), session, students=students[:1])
+
+        assert result == 1
+        assert mock_fetch.called
+        act = session.exec(select(GithubActivity).where(
+            GithubActivity.student_id == students[0].id,
+            GithubActivity.date == date(2026, 12, 9),
+        )).first()
+        assert act.commits_count == 3
+        assert act.status == "ok"
+
+
 class TestSyncDaySuccess:
 
     @patch("app.services.github_snapshot.fetch_activity_for_repo")
@@ -302,6 +326,28 @@ class TestReuseOkCache:
 
         mock_fetch.assert_not_called()
         assert count == 1
+
+    def test_force_refetches_ok_activity(self, session):
+        """回归：重跑评测必须刷新已缓存的 0 提交活动，否则错误分数无法纠正。"""
+        from app.services import github_snapshot
+        from app.models import GithubActivity
+
+        s1 = Student(name='甲', email='force@x.com', github_repo='c/r')
+        session.add(s1)
+        session.commit()
+        session.add(GithubActivity(student_id=s1.id, date=date(2026, 8, 21),
+                                   status="ok", commits_count=0))
+        session.commit()
+
+        with patch.object(github_snapshot, "fetch_activity_for_repo", return_value={
+            "commits_count": 2, "commits": [], "prs_opened": 0,
+            "prs_merged": 0, "loc_additions": 10, "loc_deletions": 2,
+        }), patch.object(github_snapshot.time, "sleep"):
+            github_snapshot.sync_day(date(2026, 8, 21), session=session,
+                                     students=[s1], force=True)
+
+        act = session.exec(select(GithubActivity)).first()
+        assert act.commits_count == 2
 
     def test_failed_activity_is_refetched(self, session):
         from unittest.mock import patch

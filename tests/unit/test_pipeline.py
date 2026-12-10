@@ -1151,3 +1151,34 @@ class TestRunTodaySendEmailToggle:
         run_today(seed_data['target'], session=session)
 
         mock_send_daily.assert_not_called()
+
+
+class TestActivityRefreshOnRerun:
+
+    @patch("app.services.pipeline.score_student")
+    @patch("app.services.pipeline.sync_day")
+    def test_full_reeval_forces_activity_refresh(self, mock_sync_day, mock_score_student,
+                                                  session, seed_data, mock_settings, mock_ai_response):
+        """回归：重跑评测必须刷新活动缓存，否则误记的 0 提交会一直沿用。"""
+        from app.services.pipeline import run_today
+
+        mock_sync_day.return_value = 2
+        mock_score_student.return_value = mock_ai_response
+
+        run_today(seed_data['target'], session=session)
+
+        assert mock_sync_day.call_args.kwargs.get("force") is True
+
+    @patch("app.services.pipeline.score_student")
+    @patch("app.services.pipeline.sync_day")
+    def test_only_missing_keeps_activity_cache(self, mock_sync_day, mock_score_student,
+                                                session, seed_data, mock_settings, mock_ai_response):
+        """增量补漏不重刷已 ok 的活动，避免无谓的 GitHub API 调用。"""
+        from app.services.pipeline import run_today
+
+        mock_sync_day.return_value = 2
+        mock_score_student.return_value = mock_ai_response
+
+        run_today(seed_data['target'], session=session, only_missing=True)
+
+        assert mock_sync_day.call_args.kwargs.get("force") is False

@@ -37,8 +37,12 @@ def _fetch_via_mirror(student, target_date: date) -> dict | None:
     }
 
 
-def sync_day(target_date: date, session: Session = None, students: list = None) -> int:
-    """同步指定日期学生的 GitHub 活动；students 为空则同步全部，返回成功数"""
+def sync_day(target_date: date, session: Session = None, students: list = None,
+             force: bool = False) -> int:
+    """同步指定日期学生的 GitHub 活动；students 为空则同步全部，返回成功数。
+
+    force=True 时忽略已有的 ok 活动缓存，用于重跑评测纠正历史误判。
+    """
     if session is None:
         from app.database import get_session
         session = next(get_session())
@@ -54,7 +58,7 @@ def sync_day(target_date: date, session: Session = None, students: list = None) 
                 GithubActivity.date == target_date,
             )
         ).first()
-        if existing_activity is not None and existing_activity.status == "ok":
+        if existing_activity is not None and existing_activity.status == "ok" and not force:
             success_count += 1
             continue
         try:

@@ -434,7 +434,7 @@ def _run_today_diff(
     # Step 2: sync GitHub activity ONLY for paired students (per involved date)
     target_students = list({s_.id: s_ for s_, _ in pairs}.values())
     for d in sorted({p_.date for _, p_ in pairs}):
-        sync_day(d, session, students=target_students)
+        sync_day(d, session, students=target_students, force=not only_missing)
 
     if progress_cb and total_to_score > 0:
         try:
