@@ -93,7 +93,7 @@ def _has_commits(path: Path) -> bool:
     return bool(out.strip())
 
 
-def ensure_mirror(repo: str, mirror_dir: str | None = None) -> Path:
+def ensure_mirror(repo: str, mirror_dir: str | None = None, allow_stale: bool = False) -> Path:
     path = mirror_path(repo, mirror_dir)
 
     if path.exists():
@@ -102,7 +102,10 @@ def ensure_mirror(repo: str, mirror_dir: str | None = None) -> Path:
             try:
                 _run_git(path, "remote", "update", "--prune", timeout=30)
             except (GitMirrorError, subprocess.TimeoutExpired) as e:
-                # 更新失败不影响读取本地缓存的历史数据
+                if not allow_stale:
+                    # 默认禁止用旧缓存：当日真实提交会被记成 0（代理限流时曾导致误判 0 分），
+                    # 必须抛错让上层回退 API。只有明确读历史快照的调用才允许过期缓存。
+                    raise GitMirrorError(f"镜像更新失败，缓存可能不含当日数据: {path}") from e
                 logging.getLogger(__name__).warning(
                     "镜像更新失败（继续用本地缓存）%s: %s", path, e
                 )
@@ -196,7 +199,7 @@ def repo_total_loc(repo: str, mirror_dir: str | None = None) -> int:
 
     全项目综合评测（B 方案）用于衡量学生整个项目周期的代码产出量。
     """
-    path = ensure_mirror(repo, mirror_dir)
+    path = ensure_mirror(repo, mirror_dir, allow_stale=True)
     log_raw = _run_git(path, "log", "--all", "--numstat", "--format=")
     total = 0
     for line in log_raw.splitlines():
@@ -217,7 +220,7 @@ def extract_snapshot(
     ref: str = "HEAD",
 ) -> dict:
     """从本地镜像提取全项目源码快照（B 方案：全量代码审核用）"""
-    path = ensure_mirror(repo, mirror_dir)
+    path = ensure_mirror(repo, mirror_dir, allow_stale=True)
 
     listing = _run_git(path, "ls-tree", "-r", "--name-only", ref)
     all_files = [line for line in listing.splitlines() if line.strip()]

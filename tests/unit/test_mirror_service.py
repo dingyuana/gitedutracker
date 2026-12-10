@@ -146,6 +146,133 @@ class TestBrokenMirrorNotReusedAsCache:
         assert marker.exists(), "有效镜像不应被删除重建"
 
 
+class TestStaleMirrorNotUsedForDayActivity:
+
+    def test_update_failure_raises_for_day_activity(self, origin_repo, mirrors_dir, monkeypatch):
+        """镜像更新失败（如代理 429）时，日活动不能静默用旧缓存，必须抛错让上层回退 API。"""
+        from datetime import date
+        from app.services import mirror_service
+        from app.services.mirror_service import ensure_mirror, extract_day_activity, GitMirrorError
+
+        (origin_repo / "a.py").write_text("x = 1\n")
+        _git(origin_repo, "add", ".")
+        _git(origin_repo, "commit", "-m", "feat: a")
+        ensure_mirror(str(origin_repo), mirror_dir=str(mirrors_dir))
+
+        real_run_git = mirror_service._run_git
+
+        def failing_run_git(cwd, *args, **kwargs):
+            if tuple(args[:2]) == ("remote", "update"):
+                raise GitMirrorError("429 Too Many Requests")
+            return real_run_git(cwd, *args, **kwargs)
+
+        monkeypatch.setattr(mirror_service, "_run_git", failing_run_git)
+
+        with pytest.raises(GitMirrorError):
+            extract_day_activity(str(origin_repo), date.today(), mirror_dir=str(mirrors_dir))
+
+    def test_default_ensure_mirror_refuses_stale_cache(self, origin_repo, mirrors_dir, monkeypatch):
+        """默认严格：调用方忘记声明允许过期时，不得静默复用旧镜像。"""
+        from app.services import mirror_service
+        from app.services.mirror_service import ensure_mirror, GitMirrorError
+
+        ensure_mirror(str(origin_repo), mirror_dir=str(mirrors_dir))
+        (origin_repo / "new.py").write_text("x = 2\n")
+        _git(origin_repo, "add", ".")
+        _git(origin_repo, "commit", "-m", "new commit")
+
+        real_run_git = mirror_service._run_git
+
+        def failing_run_git(cwd, *args, **kwargs):
+            if tuple(args[:2]) == ("remote", "update"):
+                raise GitMirrorError("timeout")
+            return real_run_git(cwd, *args, **kwargs)
+
+        monkeypatch.setattr(mirror_service, "_run_git", failing_run_git)
+
+        with pytest.raises(GitMirrorError):
+            ensure_mirror(str(origin_repo), mirror_dir=str(mirrors_dir))
+
+    def test_sync_day_uses_api_when_mirror_cache_is_stale(self, tmp_path, mirrors_dir, monkeypatch):
+        """真实链路回归：过期镜像 + 更新失败时，当日提交不能被记成 0。"""
+        from datetime import date, timedelta
+        from unittest.mock import patch
+        from sqlmodel import SQLModel, create_engine, Session, select
+        from app.models import Student, GithubActivity
+        from app.services import github_snapshot, mirror_service
+        from app.services.mirror_service import ensure_mirror, extract_day_activity, GitMirrorError
+
+        origin = tmp_path / "origin"
+        origin.mkdir()
+        _git(origin, "init", "-b", "main")
+        (origin / "readme.md").write_text("old docs\n")
+        _git(origin, "add", ".")
+        yesterday = (date.today() - timedelta(days=1)).isoformat() + "T10:00:00+0800"
+        _git(origin, "commit", "-m", "docs: old",
+             env_extra={"GIT_AUTHOR_DATE": yesterday, "GIT_COMMITTER_DATE": yesterday})
+        ensure_mirror(str(origin), mirror_dir=str(mirrors_dir))
+
+        (origin / "led.md").write_text("LED 控制说明\n")
+        _git(origin, "add", ".")
+        _git(origin, "commit", "-m", "docs: led")
+
+        real_run_git = mirror_service._run_git
+
+        def failing_run_git(cwd, *args, **kwargs):
+            if tuple(args[:2]) == ("remote", "update"):
+                raise GitMirrorError("429 Too Many Requests")
+            return real_run_git(cwd, *args, **kwargs)
+
+        monkeypatch.setattr(mirror_service, "_run_git", failing_run_git)
+        monkeypatch.setattr(
+            github_snapshot, "_mirror_extract",
+            lambda repo, d: extract_day_activity(repo, d, mirror_dir=str(mirrors_dir)),
+        )
+
+        engine = create_engine("sqlite:///:memory:")
+        SQLModel.metadata.create_all(engine)
+        api_result = {
+            "commits_count": 2,
+            "commits": [{"sha": "abc", "message": "docs: led"}],
+            "prs_opened": 0, "prs_merged": 0, "loc_additions": 4, "loc_deletions": 0,
+        }
+        with Session(engine) as db:
+            s = Student(name="周学毅", email="zxy@example.com", github_repo=str(origin))
+            db.add(s)
+            db.commit()
+            db.refresh(s)
+            with patch("app.services.github_snapshot.fetch_activity_for_repo",
+                       return_value=api_result), \
+                 patch("app.services.github_snapshot.time.sleep"):
+                count = github_snapshot.sync_day(date.today(), db, students=[s])
+            act = db.exec(select(GithubActivity)).first()
+            assert count == 1
+            assert act.status == "ok"
+            assert act.commits_count == 2
+
+    def test_snapshot_tolerates_stale_cache(self, origin_repo, mirrors_dir, monkeypatch):
+        """全项目快照读的是历史代码，更新失败仍可用旧缓存。"""
+        from app.services import mirror_service
+        from app.services.mirror_service import ensure_mirror, extract_snapshot, GitMirrorError
+
+        (origin_repo / "s.py").write_text("print('hi')\n")
+        _git(origin_repo, "add", ".")
+        _git(origin_repo, "commit", "-m", "feat: s")
+        ensure_mirror(str(origin_repo), mirror_dir=str(mirrors_dir))
+
+        real_run_git = mirror_service._run_git
+
+        def failing_run_git(cwd, *args, **kwargs):
+            if tuple(args[:2]) == ("remote", "update"):
+                raise GitMirrorError("timeout")
+            return real_run_git(cwd, *args, **kwargs)
+
+        monkeypatch.setattr(mirror_service, "_run_git", failing_run_git)
+
+        snap = extract_snapshot(str(origin_repo), mirror_dir=str(mirrors_dir))
+        assert snap.get("files")
+
+
 class TestSshFallbackSuccessReturns:
 
     def test_ssh_fallback_success_returns_path(self, origin_repo, mirrors_dir, monkeypatch):
