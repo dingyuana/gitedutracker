@@ -206,6 +206,27 @@ class TestFailedRowsExport:
         assert by_name.loc['地址错', '失败原因'] == '仓库地址问题'
 
 
+class TestGithubNetworkFailReasonLabel:
+
+    def test_github_network_failure_exported_with_network_label(self, session):
+        from app.models import Student, Project, Assessment
+        from app.utils.export import export_daily
+        s = Student(name='网络断', student_no='249051191097', email='n@e.com', github_repo='n/r')
+        p = Project(name='项目G')
+        session.add_all([s, p])
+        session.commit()
+        session.add(Assessment(student_id=s.id, project_id=p.id, date=date(2026, 8, 21),
+                               status='failed', fail_reason='github_network',
+                               comment='GitHub 网络访问失败'))
+        session.commit()
+
+        df = pd.read_excel(io.BytesIO(export_daily(date(2026, 8, 21), session=session)),
+                           engine='openpyxl')
+        row = df.set_index('学生姓名').loc['网络断']
+        assert row['状态'] == '失败'
+        assert row['失败原因'] == 'GitHub 网络问题'
+
+
 class TestAllScoreDimensionsExported:
 
     def test_zero_scores_render_as_zero_not_blank(self, session):

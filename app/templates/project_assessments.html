@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ project.name }} — 评测记录{% endblock %}
 {% block content %}
-{% set FAIL_CN = {'repo_pull': '仓库地址问题', 'llm': 'AI 服务连不通'} %}
+{% set FAIL_CN = {'repo_pull': '仓库地址问题', 'github_network': 'GitHub 网络问题', 'llm': 'AI 服务连不通'} %}
 <h1>
     <a href="/projects/{{ project.id }}" style="text-decoration:none;color:var(--text-muted)">←</a>
     {{ project.name }} · 评测记录

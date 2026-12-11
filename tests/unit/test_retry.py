@@ -316,6 +316,16 @@ class TestRetryIntervalsByReason:
         assert a.status == 'failed'
         assert a.fail_reason == 'repo_pull'
 
+    def test_github_network_uses_one_hour(self, session, seed_data):
+        from app.services.retry_service import arm_retry
+        a = Assessment(student_id=seed_data['s1'].id, project_id=seed_data['p1'].id,
+                       date=date(2026, 9, 2), eval_type='diff', attempts=1)
+        arm_retry(a, "github_network")
+        delta = a.next_retry_at - datetime.now(timezone.utc)
+        assert 0.9 < delta.total_seconds() / 3600 < 1.1
+        assert a.status == 'failed'
+        assert a.fail_reason == 'github_network'
+
     def test_llm_uses_two_hours(self, session, seed_data):
         from app.services.retry_service import arm_retry
         a = Assessment(student_id=seed_data['s1'].id, project_id=seed_data['p1'].id,
@@ -342,3 +352,26 @@ class TestRetryIntervalsByReason:
         session.add(a)
         session.commit()
         assert retry_failed_assessments(session=session) == 0
+
+
+class TestReaperResyncsSyncFailures:
+
+    @patch("app.services.pipeline.run_today")
+    def test_network_failure_retry_fetches_fresh_data(self, mock_run_today,
+                                                      session, seed_data, mock_settings):
+        from app.services.retry_service import retry_failed_assessments
+        a = Assessment(student_id=seed_data['s1'].id, project_id=seed_data['p1'].id,
+                       date=date(2026, 9, 2), eval_type='diff', attempts=0,
+                       status='failed', fail_reason='github_network',
+                       next_retry_at=datetime.now(timezone.utc) - timedelta(hours=1))
+        session.add(a)
+        session.commit()
+
+        retry_failed_assessments(session=session)
+
+        mock_run_today.assert_called_once()
+        args, kwargs = mock_run_today.call_args
+        assert args[0] == date(2026, 9, 2)
+        assert kwargs.get("eval_mode") == "diff"
+        session.refresh(a)
+        assert a.attempts == 1

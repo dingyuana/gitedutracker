@@ -416,3 +416,36 @@ class TestMirrorFirstSync:
             count = github_snapshot.sync_day(date(2026, 8, 21), session=session)
 
         assert count == 1
+
+
+class TestSyncErrorClassification:
+
+    def test_rate_limit_and_timeout_are_network(self):
+        from app.services.github_snapshot import classify_sync_error
+        assert classify_sync_error(Exception("429 Too Many Requests")) == "github_network"
+        assert classify_sync_error(Exception("HTTPSConnectionPool: Read timed out")) == "github_network"
+        assert classify_sync_error(Exception("镜像更新失败，缓存可能不含当日数据: /tmp/x")) == "github_network"
+
+    def test_not_found_and_empty_repo_are_repo_pull(self):
+        from app.services.github_snapshot import classify_sync_error
+        assert classify_sync_error(Exception("Repository not found")) == "repo_pull"
+        assert classify_sync_error(Exception("409 Conflict: empty repository")) == "repo_pull"
+
+    @patch("app.services.github_snapshot.time.sleep")
+    @patch("app.services.github_snapshot.fetch_activity_for_repo")
+    @patch("app.services.github_snapshot._mirror_extract")
+    def test_network_failure_records_reason_for_pipeline(self, mock_mirror, mock_fetch,
+                                                         mock_sleep, session, students):
+        import json as _json
+        from app.services.github_snapshot import sync_day
+        mock_mirror.side_effect = Exception("镜像更新失败")
+        mock_fetch.side_effect = Exception("HTTPSConnectionPool: Read timed out")
+        target = date(2026, 8, 21)
+
+        sync_day(target, session, students=[students[0]])
+
+        act = session.exec(select(GithubActivity).where(
+            GithubActivity.student_id == students[0].id,
+            GithubActivity.date == target)).first()
+        assert act.status == "failed"
+        assert _json.loads(act.saved_context_json)["fail_reason"] == "github_network"

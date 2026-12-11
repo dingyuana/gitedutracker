@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
@@ -41,8 +42,9 @@ def arm_retry(assessment: Assessment, reason: str) -> None:
         assessment.status = "needs_manual"
         assessment.next_retry_at = None
         return
-    hours = (RETRY_DELAY_REPO_PULL_HOURS if reason == "repo_pull"
-             else RETRY_DELAY_LLM_HOURS)
+    # 同步类失败（仓库地址/网络）只等 1 小时；只有 LLM 失败等 2 小时
+    hours = (RETRY_DELAY_LLM_HOURS if reason == "llm"
+             else RETRY_DELAY_REPO_PULL_HOURS)
     assessment.status = "failed"
     assessment.next_retry_at = datetime.now(timezone.utc) + timedelta(hours=hours)
 
@@ -121,10 +123,14 @@ def _attempt_score(
     return False
 
 
-def retry_failed_assessments(session: Optional[Session] = None) -> int:
-    """查询所有 status='failed' 且 next_retry_at <= now 的 Assessment，逐一调用 _attempt_score 重试。
+SYNC_FAIL_REASONS = ("repo_pull", "github_network")
 
-    返回本次尝试重试的总条数（含失败），与 SPEC 接口契约一致。
+
+def retry_failed_assessments(session: Optional[Session] = None) -> int:
+    """查询所有 status='failed' 且 next_retry_at <= now 的 Assessment 并重试。
+
+    同步类失败（仓库地址/网络）必须重新抓取 GitHub 活动数据，不能拿旧上下文重算，
+    否则会把网络问题固化成 0 分。返回本次尝试重试的总条数，与 SPEC 接口契约一致。
     """
     if session is None:
         from app.database import get_session
@@ -142,19 +148,31 @@ def retry_failed_assessments(session: Optional[Session] = None) -> int:
         )
     ).all()
 
-    success_count = 0
+    resync_targets: set[tuple[date, str]] = set()
     for assessment in assessments:
+        if assessment.fail_reason in SYNC_FAIL_REASONS:
+            assessment.attempts += 1
+            session.add(assessment)
+            resync_targets.add((assessment.date, assessment.eval_type or "diff"))
+            continue
         if assessment.saved_context_json is None:
             continue
 
-        ok = _attempt_score(
+        _attempt_score(
             assessment.student_id,
             assessment.saved_context_json,
             session,
             settings,
             target_date=assessment.date,
         )
-        if ok:
-            success_count += 1
+
+    if resync_targets:
+        session.commit()
+        from app.services.pipeline import run_today
+        for target_date, eval_mode in sorted(resync_targets):
+            try:
+                run_today(target_date, session=session, eval_mode=eval_mode, only_missing=True)
+            except Exception as e:
+                logging.warning("同步类失败重试仍失败 (%s, %s): %s", target_date, eval_mode, e)
 
     return len(assessments)

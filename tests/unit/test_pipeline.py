@@ -911,6 +911,36 @@ class TestFailureReasonLabeling:
     @patch("app.services.pipeline.send_daily_comments")
     @patch("app.services.pipeline.score_student")
     @patch("app.services.pipeline.sync_day")
+    def test_github_network_activity_marks_network_reason_not_zero(
+            self, mock_sync_day, mock_score_student, mock_send_daily,
+            session, seed_data, mock_settings):
+        import json as _json
+        from app.services.pipeline import run_today
+        for act in session.exec(select(GithubActivity).where(
+                GithubActivity.date == seed_data['target'])).all():
+            act.status = "failed"
+            act.saved_context_json = _json.dumps({"fail_reason": "github_network"})
+            session.add(act)
+        session.commit()
+        mock_sync_day.return_value = 2
+        mock_send_daily.return_value = None
+
+        run_today(seed_data['target'], session=session, eval_mode="diff")
+
+        failed = [a for a in session.exec(
+            select(Assessment).where(Assessment.date == seed_data['target'])).all()
+            if a.status == "failed"]
+        assert failed
+        for a in failed:
+            assert a.fail_reason == "github_network"
+            assert "网络" in (a.comment or "")
+            assert a.total_score is None
+            assert a.next_retry_at is not None
+        mock_score_student.assert_not_called()
+
+    @patch("app.services.pipeline.send_daily_comments")
+    @patch("app.services.pipeline.score_student")
+    @patch("app.services.pipeline.sync_day")
     @patch("app.services.pipeline._build_full_context")
     def test_full_mode_extraction_error_records_repo_pull_reason(self, mock_ctx, mock_sync_day, mock_score_student,
                                                                  mock_send_daily, session, seed_data, mock_settings):

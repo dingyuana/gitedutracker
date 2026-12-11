@@ -454,9 +454,13 @@ def _run_today_diff(
         ).first()
 
         if activity is None or activity.status != "ok":
-            reason = "无法获取代码活动数据"
+            fail_reason = "repo_pull"
             if activity and activity.status == "failed":
-                reason = "仓库不存在或无权限访问"
+                try:
+                    saved = json.loads(activity.saved_context_json or "{}")
+                except (TypeError, ValueError):
+                    saved = {}
+                fail_reason = saved.get("fail_reason") or "repo_pull"
             assessment = session.exec(
                 select(Assessment).where(
                     Assessment.student_id == student.id,
@@ -468,14 +472,21 @@ def _run_today_diff(
             if assessment is None:
                 assessment = Assessment(student_id=student.id, project_id=plan.project_id, date=plan.date)
                 session.add(assessment)
-            assessment.status = "failed"
-            assessment.fail_reason = "repo_pull"
-            assessment.total_score = 0
+            assessment.total_score = None
             assessment.quality_score = 0
             assessment.match_score = 0
             assessment.schedule_status = "ontime"
-            assessment.comment = f"{plan.date} 仓库地址问题：{reason}，请核对 GitHub 地址。"
+            if fail_reason == "github_network":
+                assessment.comment = (
+                    f"{plan.date} GitHub 网络访问失败（超时/限流/连接中断），"
+                    f"本次未评分（不是 0 分），已安排自动重试。"
+                )
+            else:
+                reason = ("仓库不存在或无权限访问" if (activity and activity.status == "failed")
+                          else "无法获取代码活动数据")
+                assessment.comment = f"{plan.date} 仓库地址问题：{reason}，请核对 GitHub 地址。"
             assessment.evaluated_at = datetime.now(timezone.utc)
+            arm_retry(assessment, fail_reason)
             session.commit()
             failed_count += 1
             continue

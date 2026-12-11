@@ -12,7 +12,7 @@ from app.models import Assessment, GithubActivity, Project, Student
 
 _STATUS_CN = {'ontime': '正常', 'ahead': '超前', 'behind': '滞后'}
 _ACT_STATUS_CN = {'done': '完成', 'failed': '失败', 'needs_manual': '需人工'}
-_FAIL_REASON_CN = {'repo_pull': '仓库地址问题', 'llm': 'AI 服务连不通'}
+_FAIL_REASON_CN = {'repo_pull': '仓库地址问题', 'github_network': 'GitHub 网络问题', 'llm': 'AI 服务连不通'}
 
 
 def _status_cn(value):

@@ -50,7 +50,7 @@ function sendEmails(d) {
 }
 </script>
 {% set STATUS_CN = {'ontime': '正常', 'ahead': '超前', 'behind': '滞后'} %}
-{% set FAIL_CN = {'repo_pull': '仓库地址问题', 'llm': 'AI 服务连不通'} %}
+{% set FAIL_CN = {'repo_pull': '仓库地址问题', 'github_network': 'GitHub 网络问题', 'llm': 'AI 服务连不通'} %}
 {% if date %}
 <div class="card">
     <h3>{{ date }} 评测结果</h3>

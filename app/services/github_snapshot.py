@@ -15,8 +15,30 @@ SYNC_INTERVAL_SECONDS = 3.0
 RATE_LIMIT_COOLDOWN_SECONDS = 45
 
 
+_ADDRESS_ERROR_MARKERS = ("404", "not found", "409", "empty repository", "permission")
+_NETWORK_ERROR_MARKERS = (
+    "timeout", "timed out", "connection", "reset by peer", "429",
+    "rate limit", "too many requests", "ssl", "temporary failure in name resolution",
+    "network is unreachable", "could not resolve host", "502", "503", "504",
+)
+
+
 def _is_rate_limit_error(e: Exception) -> bool:
     return "rate limit" in str(e).lower()
+
+
+def classify_sync_error(error: Exception) -> str:
+    """区分「仓库地址/权限错误」与「GitHub 网络不可达」。
+
+    网络问题不是学生的错，必须单独标注为 github_network 并自动重试，
+    不能按 0 分处理；默认按网络问题处理（宁可重试，也不冤枉学生）。
+    """
+    message = str(error).lower()
+    if any(marker in message for marker in _ADDRESS_ERROR_MARKERS):
+        return "repo_pull"
+    if any(marker in message for marker in _NETWORK_ERROR_MARKERS):
+        return "github_network"
+    return "github_network"
 
 
 def _fetch_via_mirror(student, target_date: date) -> dict | None:
@@ -102,8 +124,10 @@ def sync_day(target_date: date, session: Session = None, students: list = None,
             session.add(activity)
             success_count += 1
         except Exception as e:
-            import logging
-            logging.warning("GitHub 同步失败 student_id=%s: %s", student.id, e)
+            fail_reason = classify_sync_error(e)
+            logging.warning(
+                "GitHub 同步失败(%s) student_id=%s: %s", fail_reason, student.id, e
+            )
             activity = session.exec(
                 select(GithubActivity).where(
                     GithubActivity.student_id == student.id,
@@ -117,7 +141,9 @@ def sync_day(target_date: date, session: Session = None, students: list = None,
                 )
             activity.status = "failed"
             activity.saved_context_json = json.dumps(
-                {"student_id": student.id, "student_name": student.name, "repo": student.github_repo},
+                {"student_id": student.id, "student_name": student.name,
+                 "repo": student.github_repo, "fail_reason": fail_reason,
+                 "error": str(e)[:300]},
                 ensure_ascii=False,
             )
             session.add(activity)
