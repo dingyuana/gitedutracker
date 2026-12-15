@@ -73,10 +73,12 @@ def _send_one(smtp_host: str, smtp_port: int, smtp_user: str, smtp_pass: str,
     return False
 
 
-def send_daily_comments(target_date: date, session: Optional[Session] = None) -> dict:
+def send_daily_comments(target_date: date, session: Optional[Session] = None,
+                        project_id: Optional[int] = None) -> dict:
     """Send daily summary emails to all students with done assessments that haven't been emailed.
 
     Queries: Assessment.status='done' AND email_sent=false, JOIN Student for email.
+    project_id 非空时只发送该项目当天的评测（按评测任务集体发送）。
     Groups by student — one email per student per day (D25).
     Marks email_sent=true after successful send.
 
@@ -90,7 +92,7 @@ def send_daily_comments(target_date: date, session: Optional[Session] = None) ->
     settings = get_effective_settings(session)
 
     # Query done assessments not yet emailed, joined with Student
-    results = session.exec(
+    stmt = (
         select(Assessment, Student)
         .join(Student, Assessment.student_id == Student.id)
         .where(
@@ -98,7 +100,10 @@ def send_daily_comments(target_date: date, session: Optional[Session] = None) ->
             Assessment.email_sent == False,
             Assessment.date == target_date,
         )
-    ).all()
+    )
+    if project_id is not None:
+        stmt = stmt.where(Assessment.project_id == project_id)
+    results = session.exec(stmt).all()
 
     from collections import defaultdict
     student_assessments: dict[int, tuple[Student, list[Assessment]]] = defaultdict(list)

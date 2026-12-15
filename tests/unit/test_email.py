@@ -456,3 +456,33 @@ class TestSendStudentComment:
             Assessment.student_id == seed_done_assessments['s1'].id,
             Assessment.email_sent == False)).all()
         assert rows
+
+
+class TestSendDailyCommentsScopedByProject:
+
+    @patch('app.services.email_service.get_effective_settings')
+    @patch('app.services.email_service.smtplib.SMTP')
+    def test_project_scope_sends_only_that_project(self, mock_smtp_cls, mock_get_settings,
+                                                   session, seed_done_assessments, mock_settings):
+        mock_get_settings.return_value = mock_settings
+        mock_smtp = _make_smtp_mock()
+        mock_smtp_cls.return_value = mock_smtp
+
+        from app.models import Project
+        from app.services.email_service import send_daily_comments
+        p2 = session.exec(select(Project).where(Project.name == '项目B')).first()
+
+        result = send_daily_comments(seed_done_assessments['target'],
+                                     session=session, project_id=p2.id)
+
+        assert result == {"sent": 1, "skipped": 0, "failed": 0}
+        assert mock_smtp.sendmail.call_count == 1
+        rows = session.exec(select(Assessment).where(
+            Assessment.date == seed_done_assessments['target'])).all()
+        for a in rows:
+            if a.project_id == p2.id:
+                assert a.email_sent is True
+            elif a.project_id != p2.id and a.email_sent is False:
+                assert a.email_sent is False
+        still_unsent = [a for a in rows if not a.email_sent]
+        assert len(still_unsent) == 2

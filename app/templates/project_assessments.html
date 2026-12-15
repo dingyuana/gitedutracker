@@ -16,11 +16,15 @@
 <details class="card" {% if loop.first %}open{% endif %}>
     <summary>{{ a_date }}（{{ items|length }} 人）{% if plan_content %} · {{ plan_content }}{% endif %}</summary>
     <div class="card-body">
-        <form action="/projects/{{ project.id }}/assessments/delete" method="POST" style="display:inline;margin-bottom:0.5rem"
-              onsubmit="return confirm('确定删除 {{ a_date }} 的全部 {{ items|length }} 条评测记录？此操作不可恢复')">
-            <input type="hidden" name="date" value="{{ a_date }}">
-            <button type="submit" class="btn btn-small btn-danger">删除当日记录</button>
-        </form>
+        <div style="margin-bottom:0.5rem;display:flex;gap:0.4rem;flex-wrap:wrap">
+            <button type="button" class="btn btn-small btn-primary"
+                    onclick="sendDayMails({{ project.id }}, '{{ a_date }}', this)">发送当日评语邮件</button>
+            <form action="/projects/{{ project.id }}/assessments/delete" method="POST" style="display:inline"
+                  onsubmit="return confirm('确定删除 {{ a_date }} 的全部 {{ items|length }} 条评测记录？此操作不可恢复')">
+                <input type="hidden" name="date" value="{{ a_date }}">
+                <button type="submit" class="btn btn-small btn-danger">删除当日记录</button>
+            </form>
+        </div>
         <table>
             <thead><tr><th>学生</th><th>状态</th><th>失败原因</th><th>总分</th><th>AI 评语</th><th>操作</th></tr></thead>
             <tbody>
@@ -53,6 +57,26 @@
 </div>
 {% endif %}
 <script>
+function sendDayMails(projectId, dateStr, btn) {
+    if (!confirm("向本项目 " + dateStr + " 已完成且未发送的学生集体发送评语邮件？")) return;
+    var old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "发送中…";
+    var body = new URLSearchParams();
+    body.append("date", dateStr);
+    body.append("project_id", projectId);
+    fetch("/send-emails", { method: "POST", body: body })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+            if (j.error) { alert("发送失败：" + j.error); }
+            else { alert("已发送 " + j.sent + " 封，跳过 " + j.skipped + " 位（无邮箱），失败 " + j.failed + " 封。"); }
+        })
+        .catch(function (e) { alert("请求异常：" + e); })
+        .finally(function () {
+            btn.disabled = false;
+            btn.textContent = old;
+        });
+}
 function sendOneMail(studentId, dateStr, btn) {
     if (!confirm("向该学生发送 " + dateStr + " 的评语邮件？（正文只含评语，不含分数）")) return;
     var old = btn.textContent;

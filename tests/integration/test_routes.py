@@ -1503,3 +1503,34 @@ class TestSendSingleEmail:
     def test_invalid_student_id_is_422(self, app):
         resp = app.post("/send-email?student_id=abc&date=2026-08-21")
         assert resp.status_code == 422
+
+
+class TestSendEmailsByProject:
+
+    def test_project_scoped_batch_send(self, app, db_session, seed_data):
+        p2 = Project(name='项目B')
+        db_session.add(p2)
+        db_session.commit()
+        db_session.refresh(p2)
+        a1 = Assessment(student_id=seed_data['s1'].id, project_id=seed_data['p1'].id,
+                        date=date(2026, 8, 21), status='done', comment='评语A', email_sent=False)
+        a2 = Assessment(student_id=seed_data['s2'].id, project_id=p2.id,
+                        date=date(2026, 8, 21), status='done', comment='评语B', email_sent=False)
+        db_session.add_all([a1, a2])
+        db_session.commit()
+
+        with patch('app.services.email_service._send_one', return_value=True), \
+             patch('app.services.email_service.get_effective_settings') as gs:
+            from app.config import Settings
+            cfg = Settings()
+            cfg.smtp_host, cfg.smtp_port = 'h', 587
+            cfg.smtp_user, cfg.smtp_pass, cfg.smtp_from = 'u', 'p', 'f@e.com'
+            gs.return_value = cfg
+            resp = app.post(f"/send-emails?date=2026-08-21&project_id={seed_data['p1'].id}")
+
+        assert resp.status_code == 200
+        assert resp.json()["sent"] == 1
+        db_session.refresh(a1)
+        db_session.refresh(a2)
+        assert a1.email_sent is True
+        assert a2.email_sent is False
