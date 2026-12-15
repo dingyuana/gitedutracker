@@ -925,7 +925,7 @@ async def send_emails_endpoint(
     form_data: dict = {}
     if "form" in request.headers.get("content-type", ""):
         form = await request.form()
-        form_data = {k: form.get(k) for k in ("date", "project_id")}
+        form_data = {k: form.get(k) for k in ("date", "project_id", "resend_all")}
 
     date = qp.get("date") or form_data.get("date")
     if date:
@@ -939,7 +939,11 @@ async def send_emails_endpoint(
     project_raw = qp.get("project_id") or form_data.get("project_id")
     project_id = int(project_raw) if project_raw and str(project_raw).strip().isdigit() else None
 
-    return send_daily_comments(target_date, session=session, project_id=project_id)
+    resend_raw = qp.get("resend_all") or form_data.get("resend_all")
+    resend_all = str(resend_raw or "").lower() in ("1", "true", "on", "yes")
+
+    return send_daily_comments(target_date, session=session, project_id=project_id,
+                               resend_all=resend_all)
 
 
 @router.post("/send-email")

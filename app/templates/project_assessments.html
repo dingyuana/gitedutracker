@@ -18,7 +18,9 @@
     <div class="card-body">
         <div style="margin-bottom:0.5rem;display:flex;gap:0.4rem;flex-wrap:wrap">
             <button type="button" class="btn btn-small btn-primary"
-                    onclick="sendDayMails({{ project.id }}, '{{ a_date }}', this)">发送当日评语邮件</button>
+                    onclick="sendDayMails({{ project.id }}, '{{ a_date }}', this, false)">发送当日评语邮件</button>
+            <button type="button" class="btn btn-small"
+                    onclick="sendDayMails({{ project.id }}, '{{ a_date }}', this, true)">全部重发</button>
             <form action="/projects/{{ project.id }}/assessments/delete" method="POST" style="display:inline"
                   onsubmit="return confirm('确定删除 {{ a_date }} 的全部 {{ items|length }} 条评测记录？此操作不可恢复')">
                 <input type="hidden" name="date" value="{{ a_date }}">
@@ -58,14 +60,17 @@
 </div>
 {% endif %}
 <script>
-function sendDayMails(projectId, dateStr, btn) {
-    if (!confirm("向本项目 " + dateStr + " 已完成且未发送的学生集体发送评语邮件？")) return;
+function sendDayMails(projectId, dateStr, btn, resendAll) {
+    var hint = resendAll ? "确认向本项目 " + dateStr + " 全部已完成的学生重新发送评语邮件？（已发送过的也会重发）"
+                         : "向本项目 " + dateStr + " 尚未发送过评语邮件的学生集体发送？";
+    if (!confirm(hint)) return;
     var old = btn.textContent;
     btn.disabled = true;
     btn.textContent = "发送中…";
     var body = new URLSearchParams();
     body.append("date", dateStr);
     body.append("project_id", projectId);
+    if (resendAll) body.append("resend_all", "1");
     fetch("/send-emails", { method: "POST", body: body })
         .then(function (r) { return r.json(); })
         .then(function (j) {

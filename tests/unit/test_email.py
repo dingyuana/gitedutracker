@@ -593,3 +593,56 @@ class TestEmailPersonalization:
     def test_content_headings_are_kept(self):
         subject, body = self._build('【目标认知】同学今日计划聚焦于 STM32。')
         assert '【目标认知】' in body
+
+
+class TestSendDailyCommentsResendAll:
+    """两种发送模式：默认只发未发送成功的学生；resend_all 重发当天全部学生。"""
+
+    def _add_sent_student(self, session, target):
+        s3 = Student(name='王五', email='ww@example.com', github_repo='ww/repo')
+        session.add(s3)
+        session.commit()
+        session.refresh(s3)
+        session.add(Assessment(student_id=s3.id, project_id=1, date=target,
+                               comment='已发过的评语', status='done', email_sent=True))
+        session.commit()
+        return s3
+
+    @patch('app.services.email_service.get_effective_settings')
+    @patch('app.services.email_service.smtplib.SMTP')
+    def test_default_mode_skips_already_sent_students(self, mock_smtp_cls, mock_get_settings,
+                                                      session, seed_done_assessments, mock_settings):
+        mock_get_settings.return_value = mock_settings
+        mock_smtp = _make_smtp_mock()
+        mock_smtp_cls.return_value = mock_smtp
+        self._add_sent_student(session, seed_done_assessments['target'])
+
+        from app.services.email_service import send_daily_comments
+        result = send_daily_comments(seed_done_assessments['target'], session=session)
+
+        assert result == {"sent": 2, "skipped": 0, "failed": 0}
+        recipients = set()
+        for call in mock_smtp.sendmail.call_args_list:
+            _, to_list, _ = _get_sendmail_args(call)
+            recipients.update(to_list)
+        assert 'ww@example.com' not in recipients
+
+    @patch('app.services.email_service.get_effective_settings')
+    @patch('app.services.email_service.smtplib.SMTP')
+    def test_resend_all_includes_already_sent_students(self, mock_smtp_cls, mock_get_settings,
+                                                       session, seed_done_assessments, mock_settings):
+        mock_get_settings.return_value = mock_settings
+        mock_smtp = _make_smtp_mock()
+        mock_smtp_cls.return_value = mock_smtp
+        self._add_sent_student(session, seed_done_assessments['target'])
+
+        from app.services.email_service import send_daily_comments
+        result = send_daily_comments(seed_done_assessments['target'], session=session,
+                                     resend_all=True)
+
+        assert result == {"sent": 3, "skipped": 0, "failed": 0}
+        recipients = set()
+        for call in mock_smtp.sendmail.call_args_list:
+            _, to_list, _ = _get_sendmail_args(call)
+            recipients.update(to_list)
+        assert 'ww@example.com' in recipients

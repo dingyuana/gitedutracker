@@ -129,11 +129,13 @@ class _SmtpConnection:
 
 
 def send_daily_comments(target_date: date, session: Optional[Session] = None,
-                        project_id: Optional[int] = None) -> dict:
+                        project_id: Optional[int] = None,
+                        resend_all: bool = False) -> dict:
     """Send daily summary emails to all students with done assessments that haven't been emailed.
 
     Queries: Assessment.status='done' AND email_sent=false, JOIN Student for email.
     project_id 非空时只发送该项目当天的评测（按评测任务集体发送）。
+    resend_all=True 时不过滤 email_sent，当天已发送过的学生也重新发送（全部发送模式）。
     Groups by student — one email per student per day (D25).
     Marks email_sent=true after successful send.
 
@@ -146,18 +148,17 @@ def send_daily_comments(target_date: date, session: Optional[Session] = None,
 
     settings = get_effective_settings(session)
 
-    # Query done assessments not yet emailed, joined with Student
+    # Query done assessments, joined with Student
+    conditions = [Assessment.status == 'done', Assessment.date == target_date]
+    if not resend_all:
+        conditions.append(Assessment.email_sent == False)
+    if project_id is not None:
+        conditions.append(Assessment.project_id == project_id)
     stmt = (
         select(Assessment, Student)
         .join(Student, Assessment.student_id == Student.id)
-        .where(
-            Assessment.status == 'done',
-            Assessment.email_sent == False,
-            Assessment.date == target_date,
-        )
+        .where(*conditions)
     )
-    if project_id is not None:
-        stmt = stmt.where(Assessment.project_id == project_id)
     results = session.exec(stmt).all()
 
     from collections import defaultdict

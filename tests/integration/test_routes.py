@@ -1535,3 +1535,43 @@ class TestSendEmailsByProject:
         db_session.refresh(a2)
         assert a1.email_sent is True
         assert a2.email_sent is False
+
+
+class TestSendEmailsResendAll:
+
+    def test_resend_all_includes_sent_records(self, app, db_session, seed_data):
+        a1 = Assessment(student_id=seed_data['s1'].id, project_id=seed_data['p1'].id,
+                        date=date(2026, 8, 21), status='done', comment='评语A', email_sent=True)
+        a2 = Assessment(student_id=seed_data['s2'].id, project_id=seed_data['p1'].id,
+                        date=date(2026, 8, 21), status='done', comment='评语B', email_sent=False)
+        db_session.add_all([a1, a2])
+        db_session.commit()
+
+        with patch('app.services.email_service._SmtpConnection') as conn_cls, \
+             patch('app.services.email_service.get_effective_settings') as gs:
+            conn_cls.return_value.send.return_value = True
+            from app.config import Settings
+            cfg = Settings()
+            cfg.smtp_host, cfg.smtp_port = 'h', 587
+            cfg.smtp_user, cfg.smtp_pass, cfg.smtp_from = 'u', 'p', 'f@e.com'
+            gs.return_value = cfg
+            resp_default = app.post("/send-emails?date=2026-08-21")
+
+        assert resp_default.status_code == 200
+        assert resp_default.json()["sent"] == 1
+
+        db_session.refresh(a2)
+        assert a2.email_sent is True
+
+        with patch('app.services.email_service._SmtpConnection') as conn_cls, \
+             patch('app.services.email_service.get_effective_settings') as gs:
+            conn_cls.return_value.send.return_value = True
+            from app.config import Settings
+            cfg = Settings()
+            cfg.smtp_host, cfg.smtp_port = 'h', 587
+            cfg.smtp_user, cfg.smtp_pass, cfg.smtp_from = 'u', 'p', 'f@e.com'
+            gs.return_value = cfg
+            resp_all = app.post("/send-emails?date=2026-08-21&resend_all=1")
+
+        assert resp_all.status_code == 200
+        assert resp_all.json()["sent"] == 2
