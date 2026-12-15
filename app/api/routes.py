@@ -14,7 +14,7 @@ from app.models import (
 from app.utils.export import export_daily, export_project_assessments
 from app.services.import_service import import_students
 from app.services.pipeline import run_today
-from app.services.email_service import send_daily_comments
+from app.services.email_service import send_daily_comments, send_student_comment
 from app.services.schedule_service import create_schedule, cancel_schedule
 from app.services.eval_jobs import start_eval_job, is_running
 from app.middleware.auth import require_auth, login_endpoint, security
@@ -466,11 +466,13 @@ def _load_assessments(session, project_id):
         student = session.get(Student, a.student_id)
         by_date.setdefault(a.date, []).append({
             "id": a.id,
+            "student_id": a.student_id,
             "student_name": student.name if student else f"#{a.student_id}",
             "total_score": a.total_score,
             "comment": a.comment,
             "status": a.status,
             "fail_reason": a.fail_reason,
+            "email_sent": a.email_sent,
         })
     return [
         (d, items, date_plan_map.get(d, ""))
@@ -935,6 +937,36 @@ async def send_emails_endpoint(
         target_date = _date.today()
 
     return send_daily_comments(target_date, session=session)
+
+
+@router.post("/send-email")
+async def send_single_email_endpoint(
+    request: Request,
+    auth_check=Depends(require_auth),
+    session: Session = Depends(get_session),
+):
+    """手动给单个学生发送某天评语邮件（教师按需补发）。"""
+    qp = request.query_params
+    form_data: dict = {}
+    if "form" in request.headers.get("content-type", ""):
+        form = await request.form()
+        form_data = {k: form.get(k) for k in ("student_id", "date", "force")}
+
+    student_raw = qp.get("student_id") or form_data.get("student_id")
+    if not student_raw or not str(student_raw).strip().isdigit():
+        raise HTTPException(status_code=422, detail="student_id 无效")
+    date_raw = qp.get("date") or form_data.get("date")
+    if date_raw:
+        try:
+            target_date = datetime.date.fromisoformat(str(date_raw))
+        except ValueError:
+            raise HTTPException(status_code=422, detail="日期格式无效")
+    else:
+        target_date = _date.today()
+    force_raw = qp.get("force") if qp.get("force") is not None else form_data.get("force")
+    force = str(force_raw).lower() in ("1", "true", "on")
+
+    return send_student_comment(int(student_raw), target_date, session=session, force=force)
 
 
 @router.get("/projects/{project_id}/eval", response_class=HTMLResponse)

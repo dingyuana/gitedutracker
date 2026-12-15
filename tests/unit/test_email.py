@@ -349,3 +349,110 @@ class TestEmailNeverContainsScores:
         for label in ('总分', '得分', '评分', '分数', '代码量分',
                       '质量分', '匹配分', '进度调整', 'score', 'Score'):
             assert label not in rendered, f"邮件出现评分类字样 '{label}'"
+
+
+class TestSendStudentComment:
+
+    @patch('app.services.email_service.get_effective_settings')
+    @patch('app.services.email_service.smtplib.SMTP')
+    def test_manual_send_marks_student_assessments_sent(self, mock_smtp_cls, mock_get_settings,
+                                                        session, seed_done_assessments, mock_settings):
+        mock_get_settings.return_value = mock_settings
+        mock_smtp = _make_smtp_mock()
+        mock_smtp_cls.return_value = mock_smtp
+
+        from app.services.email_service import send_student_comment
+        result = send_student_comment(seed_done_assessments['s1'].id,
+                                      seed_done_assessments['target'], session=session)
+
+        assert result == {"sent": True, "skipped": False, "error": None}
+        assert mock_smtp.sendmail.call_count == 1
+        rows = session.exec(select(Assessment).where(
+            Assessment.student_id == seed_done_assessments['s1'].id)).all()
+        assert all(a.email_sent for a in rows)
+
+    @patch('app.services.email_service.get_effective_settings')
+    @patch('app.services.email_service.smtplib.SMTP')
+    def test_second_send_without_force_is_skipped(self, mock_smtp_cls, mock_get_settings,
+                                                  session, seed_done_assessments, mock_settings):
+        mock_get_settings.return_value = mock_settings
+        mock_smtp = _make_smtp_mock()
+        mock_smtp_cls.return_value = mock_smtp
+
+        from app.services.email_service import send_student_comment
+        send_student_comment(seed_done_assessments['s1'].id,
+                             seed_done_assessments['target'], session=session)
+        result = send_student_comment(seed_done_assessments['s1'].id,
+                                      seed_done_assessments['target'], session=session)
+
+        assert result == {"sent": False, "skipped": True, "error": None}
+        assert mock_smtp.sendmail.call_count == 1
+
+    @patch('app.services.email_service.get_effective_settings')
+    @patch('app.services.email_service.smtplib.SMTP')
+    def test_force_resends_already_sent(self, mock_smtp_cls, mock_get_settings,
+                                        session, seed_done_assessments, mock_settings):
+        mock_get_settings.return_value = mock_settings
+        mock_smtp = _make_smtp_mock()
+        mock_smtp_cls.return_value = mock_smtp
+
+        from app.services.email_service import send_student_comment
+        send_student_comment(seed_done_assessments['s1'].id,
+                             seed_done_assessments['target'], session=session)
+        result = send_student_comment(seed_done_assessments['s1'].id,
+                                      seed_done_assessments['target'],
+                                      session=session, force=True)
+
+        assert result == {"sent": True, "skipped": False, "error": None}
+        assert mock_smtp.sendmail.call_count == 2
+
+    def test_student_without_email_returns_error(self, session, seed_done_assessments):
+        from app.services.email_service import send_student_comment
+        from app.models import Student
+        s = Student(name='无邮箱', email='', github_repo='x/y')
+        session.add(s)
+        session.commit()
+        session.refresh(s)
+        session.add(Assessment(student_id=s.id, project_id=1, date=seed_done_assessments['target'],
+                               status='done', comment='评语', email_sent=False))
+        session.commit()
+
+        result = send_student_comment(s.id, seed_done_assessments['target'], session=session)
+
+        assert result["sent"] is False
+        assert '邮箱' in result["error"]
+
+    def test_no_done_assessment_returns_error(self, session, seed_done_assessments):
+        from app.services.email_service import send_student_comment
+        from app.models import Student
+        s = Student(name='无记录', email='none@example.com', github_repo='x/z')
+        session.add(s)
+        session.commit()
+        session.refresh(s)
+
+        result = send_student_comment(s.id, seed_done_assessments['target'], session=session)
+
+        assert result["sent"] is False
+        assert '评语' in result["error"]
+
+    @patch('app.services.email_service.RETRY_DELAY_SECONDS', 0)
+    @patch('app.services.email_service.get_effective_settings')
+    @patch('app.services.email_service.smtplib.SMTP')
+    def test_smtp_failure_reports_error_and_keeps_unsent(self, mock_smtp_cls, mock_get_settings,
+                                                         session, seed_done_assessments, mock_settings):
+        mock_get_settings.return_value = mock_settings
+        mock_smtp = MagicMock()
+        mock_smtp.__enter__.return_value = mock_smtp
+        mock_smtp.starttls.side_effect = Exception('connection refused')
+        mock_smtp_cls.return_value = mock_smtp
+
+        from app.services.email_service import send_student_comment
+        result = send_student_comment(seed_done_assessments['s1'].id,
+                                      seed_done_assessments['target'], session=session)
+
+        assert result["sent"] is False
+        assert result["error"]
+        rows = session.exec(select(Assessment).where(
+            Assessment.student_id == seed_done_assessments['s1'].id,
+            Assessment.email_sent == False)).all()
+        assert rows

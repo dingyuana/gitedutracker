@@ -1460,3 +1460,46 @@ class TestProjectEvalPageSchedules:
         resp = app.get(f"/projects/{seed_data['p1'].id}/eval")
         assert resp.status_code == 200
         assert "2 项待执行" in resp.text
+
+
+class TestSendSingleEmail:
+
+    def _seed_done(self, db_session, seed_data):
+        a = Assessment(student_id=seed_data['s1'].id, project_id=seed_data['p1'].id,
+                       date=date(2026, 8, 21), status='done',
+                       comment='继续加油', email_sent=False)
+        db_session.add(a)
+        db_session.commit()
+        return a
+
+    def test_manual_send_marks_sent(self, app, db_session, seed_data):
+        a = self._seed_done(db_session, seed_data)
+        with patch('app.services.email_service._send_one', return_value=True), \
+             patch('app.services.email_service.get_effective_settings') as gs:
+            from app.config import Settings
+            cfg = Settings()
+            cfg.smtp_host, cfg.smtp_port = 'h', 587
+            cfg.smtp_user, cfg.smtp_pass, cfg.smtp_from = 'u', 'p', 'f@e.com'
+            gs.return_value = cfg
+            resp = app.post(f"/send-email?student_id={seed_data['s1'].id}&date=2026-08-21")
+
+        assert resp.status_code == 200
+        assert resp.json() == {"sent": True, "skipped": False, "error": None}
+        db_session.refresh(a)
+        assert a.email_sent is True
+
+    def test_already_sent_is_skipped(self, app, db_session, seed_data):
+        a = self._seed_done(db_session, seed_data)
+        a.email_sent = True
+        db_session.add(a)
+        db_session.commit()
+
+        resp = app.post(f"/send-email?student_id={seed_data['s1'].id}&date=2026-08-21")
+
+        assert resp.status_code == 200
+        assert resp.json()["skipped"] is True
+        assert resp.json()["sent"] is False
+
+    def test_invalid_student_id_is_422(self, app):
+        resp = app.post("/send-email?student_id=abc&date=2026-08-21")
+        assert resp.status_code == 422

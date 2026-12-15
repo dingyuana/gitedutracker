@@ -151,3 +151,53 @@ def send_daily_comments(target_date: date, session: Optional[Session] = None) ->
         "skipped": skipped,
         "failed": failed,
     }
+
+
+def send_student_comment(student_id: int, target_date: date,
+                         session: Optional[Session] = None, force: bool = False) -> dict:
+    """手动发送单个学生某天的评语邮件（邮件只含评语，不含分数）。
+
+    force=True 时忽略 email_sent 标记重发；默认已发送过则跳过。
+    """
+    if session is None:
+        from app.database import get_session
+        session = next(get_session())
+
+    student = session.get(Student, student_id)
+    if student is None:
+        return {"sent": False, "skipped": False, "error": "学生不存在"}
+    if not student.email:
+        return {"sent": False, "skipped": False, "error": "该学生未填写邮箱"}
+
+    assessments = session.exec(
+        select(Assessment).where(
+            Assessment.student_id == student_id,
+            Assessment.date == target_date,
+            Assessment.status == 'done',
+        )
+    ).all()
+    if not assessments:
+        return {"sent": False, "skipped": False, "error": "该日期没有已完成的评语"}
+
+    if all(a.email_sent for a in assessments) and not force:
+        return {"sent": False, "skipped": True, "error": None}
+
+    settings = get_effective_settings(session)
+    subject, body = _build_email(student, assessments)
+    ok = _send_one(
+        smtp_host=settings.smtp_host,
+        smtp_port=settings.smtp_port,
+        smtp_user=settings.smtp_user,
+        smtp_pass=settings.smtp_pass,
+        smtp_from=settings.smtp_from,
+        to=student.email,
+        subject=subject,
+        body=body,
+    )
+    if not ok:
+        return {"sent": False, "skipped": False, "error": "邮件发送失败，请检查 SMTP 配置"}
+
+    for a in assessments:
+        a.email_sent = True
+    session.commit()
+    return {"sent": True, "skipped": False, "error": None}

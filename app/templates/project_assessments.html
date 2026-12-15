@@ -32,6 +32,9 @@
                 <td><strong>{{ item.total_score if item.total_score is not none else "—" }}</strong></td>
                 <td class="comment-cell">{{ item.comment or "—" }}</td>
                 <td>
+                    {% if item.status == 'done' %}
+                    <button type="button" class="btn btn-small" onclick="sendOneMail({{ item.student_id }}, '{{ a_date }}', this)">{{ '重发邮件' if item.email_sent else '发邮件' }}</button>
+                    {% endif %}
                     <form action="/projects/{{ project.id }}/assessments/{{ item.id }}/delete" method="POST" style="display:inline"
                           onsubmit="return confirm('确定删除 {{ item.student_name }} 的这条评测记录？此操作不可恢复')">
                         <button type="submit" class="btn btn-small btn-danger">删除</button>
@@ -49,4 +52,24 @@
     <p class="empty">暂无评测记录。点击「评测」按钮开始</p>
 </div>
 {% endif %}
+<script>
+function sendOneMail(studentId, dateStr, btn) {
+    if (!confirm("向该学生发送 " + dateStr + " 的评语邮件？（正文只含评语，不含分数）")) return;
+    var old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "发送中…";
+    fetch("/send-email?student_id=" + studentId + "&date=" + dateStr + "&force=1", { method: "POST" })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+            if (j.error) { alert("发送失败：" + j.error); }
+            else if (j.sent) { alert("已发送"); btn.textContent = "重发邮件"; }
+            else { alert("该学生当天邮件已发送过，未重复发送"); }
+        })
+        .catch(function (e) { alert("请求异常：" + e); })
+        .finally(function () {
+            btn.disabled = false;
+            if (btn.textContent === "发送中…") btn.textContent = old;
+        });
+}
+</script>
 {% endblock %}

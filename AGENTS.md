@@ -120,7 +120,8 @@ curl -X POST "http://localhost:8000/run-today?date=2025-01-15"
 - 三种发送时机：
   1. 立即评测时勾选「完成后自动发送」
   2. 定时计划的 `auto_send_email=true`
-  3. 事后手动：结果页「发送评语邮件」按钮 → `POST /send-emails?date=YYYY-MM-DD`
+  3. 事后手动：结果页「发送评语邮件」按钮 → `POST /send-emails?date=YYYY-MM-DD`（按日期批量，跳过已发）
+  4. 单生补发：评测结果页 / 项目评测记录页每行「发邮件」按钮 → `POST /send-email?student_id=&date=&force=1`（邮件正文同样不含任何分数；`force=1` 表示教师主动重发，缺省则不重复发送）
 - 幂等：`email_sent=true` 的记录不会重复发送。
 
 ---
