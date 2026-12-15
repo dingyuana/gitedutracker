@@ -26,7 +26,7 @@
             </form>
         </div>
         <table>
-            <thead><tr><th>学生</th><th>状态</th><th>失败原因</th><th>总分</th><th>AI 评语</th><th>操作</th></tr></thead>
+            <thead><tr><th>学生</th><th>状态</th><th>失败原因</th><th>总分</th><th>AI 评语</th><th>邮件</th><th>操作</th></tr></thead>
             <tbody>
             {% for item in items %}
             <tr{% if item.status == 'failed' %} style="opacity:0.6"{% endif %}>
@@ -35,6 +35,7 @@
                 <td>{% if item.fail_reason %}{{ FAIL_CN.get(item.fail_reason, item.fail_reason) }}{% else %}—{% endif %}</td>
                 <td><strong>{{ item.total_score if item.total_score is not none else "—" }}</strong></td>
                 <td class="comment-cell">{{ item.comment or "—" }}</td>
+                <td>{% if item.status == 'done' %}{% if item.email_sent %}<span style="color:#188038;font-size:0.85rem;">✓ 已发送</span>{% else %}<span style="color:#8a8f98;font-size:0.85rem;">未发送</span>{% endif %}{% else %}—{% endif %}</td>
                 <td>
                     {% if item.status == 'done' %}
                     <button type="button" class="btn btn-small" onclick="sendOneMail({{ item.student_id }}, '{{ a_date }}', this)">{{ '重发邮件' if item.email_sent else '发邮件' }}</button>
@@ -69,7 +70,10 @@ function sendDayMails(projectId, dateStr, btn) {
         .then(function (r) { return r.json(); })
         .then(function (j) {
             if (j.error) { alert("发送失败：" + j.error); }
-            else { alert("已发送 " + j.sent + " 封，跳过 " + j.skipped + " 位（无邮箱），失败 " + j.failed + " 封。"); }
+            else {
+                alert("已发送 " + j.sent + " 封，跳过 " + j.skipped + " 位（无邮箱），失败 " + j.failed + " 封。");
+                location.reload();
+            }
         })
         .catch(function (e) { alert("请求异常：" + e); })
         .finally(function () {
@@ -86,7 +90,7 @@ function sendOneMail(studentId, dateStr, btn) {
         .then(function (r) { return r.json(); })
         .then(function (j) {
             if (j.error) { alert("发送失败：" + j.error); }
-            else if (j.sent) { alert("已发送"); btn.textContent = "重发邮件"; }
+            else if (j.sent) { alert("已发送"); location.reload(); }
             else { alert("该学生当天邮件已发送过，未重复发送"); }
         })
         .catch(function (e) { alert("请求异常：" + e); })

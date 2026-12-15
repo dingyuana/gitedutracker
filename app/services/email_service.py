@@ -11,6 +11,7 @@ from sqlmodel import Session, select
 
 from app.models import Assessment, Project, Student
 from app.services.settings_service import get_effective_settings
+from app.utils.text import strip_comment_label
 
 logger = logging.getLogger(__name__)
 
@@ -23,9 +24,9 @@ def _build_email(student: Student, assessments: list[Assessment],
                  project_names: Optional[dict[int, str]] = None) -> tuple[str, str]:
     """Build subject and HTML body for a student's daily email (comments only, no scores)."""
     date_str = assessments[0].date.isoformat()
-    subject = f"GitHub 日报 - {date_str}"
+    subject = f"GitHub 学习评估 - {date_str}"
 
-    comments = [a.comment for a in assessments if a.comment]
+    comments = [strip_comment_label(a.comment) for a in assessments if a.comment]
     if comments:
         comment_blocks = "".join(
             f'<blockquote style="margin:0.5rem 0;padding:0.75rem 1rem;'
@@ -39,7 +40,8 @@ def _build_email(student: Student, assessments: list[Assessment],
     body = f"""\
 <html>
 <body style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;line-height:1.7;color:#222;max-width:600px;margin:0 auto;">
-<h2 style="color:#2e7d32;">🌱 {date_str} GitHub 学习日报</h2>
+<h2 style="color:#2e7d32;">🌱 {date_str} GitHub 学习评估</h2>
+<p style="font-size:1rem;">{student.name} 同学，你好！</p>
 {comment_blocks}
 <hr style="border:none;border-top:1px solid #eee;">
 <p style="color:#666;">无论进展如何，持续学习和动手实践本身就是最重要的。如果遇到什么困难，随时可以联系老师或同学交流，我们一起想办法解决！继续加油！🚀</p>

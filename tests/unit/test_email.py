@@ -159,7 +159,7 @@ class TestSendDailyComments:
         for call in calls:
             _, _, msg = _get_sendmail_args(call)
             body = _decode_email_body(msg)
-            assert 'GitHub 日报' in body or 'GitHub' in body
+            assert 'GitHub 学习评估' in body
             assert str(seed_done_assessments['target']) in body
 
     @patch('app.services.email_service.get_effective_settings')
@@ -557,3 +557,39 @@ class TestSmtpConnectionReuse:
 
         sleep_args = [c.args[0] for c in mock_sleep.call_args_list if c.args]
         assert 1.5 in sleep_args
+
+
+class TestEmailPersonalization:
+    """邮件必须写明学生姓名，标题为「GitHub 学习评估」，且不出现【四段式评语】等标签。"""
+
+    def _build(self, comment: str, name: str = '张三'):
+        from app.services.email_service import _build_email
+        st = Student(name=name, email='x@example.com', github_repo='u/r')
+        a = Assessment(student_id=1, project_id=1, date=date(2026, 12, 14),
+                       comment=comment, status='done')
+        return _build_email(st, [a])
+
+    def test_body_contains_student_name(self):
+        subject, body = self._build('今天完成了中断改造。', name='冯硕')
+        assert '冯硕' in body
+        assert '同学' in body
+
+    def test_title_is_evaluation_not_daily_report(self):
+        subject, body = self._build('今天完成了中断改造。')
+        assert subject == 'GitHub 学习评估 - 2026-12-14'
+        assert 'GitHub 学习评估' in body
+        assert 'GitHub 学习日报' not in subject + body
+
+    def test_bracket_label_is_removed(self):
+        subject, body = self._build('【四段式评语】今天完成了中断改造。')
+        assert '【四段式评语】' not in body
+        assert '今天完成了中断改造' in body
+
+    def test_prefix_label_is_removed(self):
+        subject, body = self._build('四段式评语：\n一、任务完成度：完成了仓库创建。')
+        assert '四段式评语' not in body
+        assert '任务完成度' in body
+
+    def test_content_headings_are_kept(self):
+        subject, body = self._build('【目标认知】同学今日计划聚焦于 STM32。')
+        assert '【目标认知】' in body

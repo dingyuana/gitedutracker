@@ -7,6 +7,7 @@ from typing import Any
 from openai import OpenAI
 
 from app.config import Settings
+from app.utils.text import strip_comment_label
 
 
 class LLMInvalidResponse(Exception):
@@ -30,6 +31,7 @@ FULL_REQUIRED_FIELDS = REQUIRED_FIELDS + ("beyond_requirements", "bonus")
 SYSTEM_PROMPT = (
     "你是一个严格的代码评审导师。根据学生当天布置的任务、GitHub 活动以及提供的真实代码，"
     "评估质量、匹配度、完成情况，并生成四段式鼓励评语。\n"
+    "comment 直接写评语正文，不要添加「【四段式评语】」之类的前缀标签。\n"
     "语言要求：评语和 reasoning 一律使用简体中文撰写，严禁使用韩文、日文、英文或其他外语，"
     "仅允许在技术术语（如 STM32、USART、GPIO 等）中使用英文字母。\n"
     "评分依据优先级：\n"
@@ -213,6 +215,7 @@ def _validate_response(data: dict, is_full: bool = False) -> dict:
         if not (0 <= data["bonus"] <= 15):
             raise LLMInvalidResponse(f"bonus 越界(应为 0-15): {data['bonus']}")
 
+    data["comment"] = strip_comment_label(data["comment"])
     return data
 
 

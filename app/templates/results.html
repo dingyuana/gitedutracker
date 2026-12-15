@@ -38,6 +38,7 @@ function sendEmails(d) {
             } else {
                 box.innerHTML = '<p style="color:#2e7d32;">已发送 ' + j.sent +
                     ' 封，跳过 ' + j.skipped + ' 位（无邮箱），失败 ' + j.failed + ' 封。</p>';
+                setTimeout(function () { location.reload(); }, 1500);
             }
         })
         .catch(function (e) {
@@ -57,7 +58,7 @@ function sendOneMail(studentId, dateStr, btn) {
         .then(function (r) { return r.json(); })
         .then(function (j) {
             if (j.error) { alert("发送失败：" + j.error); }
-            else if (j.sent) { alert("已发送"); btn.textContent = "重发"; }
+            else if (j.sent) { alert("已发送"); location.reload(); }
             else { alert("该学生当天邮件已发送过，未重复发送"); }
         })
         .catch(function (e) { alert("请求异常：" + e); })
@@ -92,7 +93,7 @@ function sendOneMail(studentId, dateStr, btn) {
                 <td>{{ item.assessment.schedule_adjustment if item.assessment.schedule_adjustment is not none else "—" }}</td>
                 <td>{{ item.assessment.total_score if item.assessment.total_score is not none else "—" }}</td>
                 <td>{{ item.assessment.comment or "" }}</td>
-                <td>{% if item.assessment.status == 'done' %}<button type="button" class="btn btn-small" onclick="sendOneMail({{ item.student.id }}, '{{ date.strftime('%Y-%m-%d') }}', this)">{{ '重发' if item.assessment.email_sent else '发邮件' }}</button>{% else %}—{% endif %}</td>
+                <td>{% if item.assessment.status == 'done' %}{% if item.assessment.email_sent %}<span style="color:#188038;font-size:0.85rem;">✓ 已发送</span> {% else %}<span style="color:#8a8f98;font-size:0.85rem;">未发送</span> {% endif %}<button type="button" class="btn btn-small" onclick="sendOneMail({{ item.student.id }}, '{{ date.strftime('%Y-%m-%d') }}', this)">{{ '重发' if item.assessment.email_sent else '发邮件' }}</button>{% else %}—{% endif %}</td>
             </tr>
             {% endfor %}
         </tbody>
