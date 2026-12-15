@@ -124,6 +124,7 @@ curl -X POST "http://localhost:8000/run-today?date=2025-01-15"
      项目评测记录页每个日期分组「发送当日评语邮件」按钮 → `POST /send-emails?date=&project_id=`（按评测任务/项目批量）
   4. 单生补发：评测结果页 / 项目评测记录页每行「发邮件」按钮 → `POST /send-email?student_id=&date=&force=1`（邮件正文同样不含任何分数；`force=1` 表示教师主动重发，缺省则不重复发送）
 - 幂等：`email_sent=true` 的记录不会重复发送。
+- 发送是**后台线程任务**（`app/services/mail_jobs.py`）：`POST /send-emails` 立即返回 `{job_id}`，前端轮询 `GET /mail-progress/{job_id}` 显示进度（done/total/current），完成后弹**独占模态窗口**提示已发送/跳过/失败数量；同一时间只允许一个邮件任务（并发送返回 409）。评测同样走后台线程（`eval_jobs`），完成后同样弹窗提示。
 
 ---
 

@@ -66,7 +66,7 @@ function sendDayMails(projectId, dateStr, btn, resendAll) {
     if (!confirm(hint)) return;
     var old = btn.textContent;
     btn.disabled = true;
-    btn.textContent = "发送中…";
+    btn.textContent = "提交中…";
     var body = new URLSearchParams();
     body.append("date", dateStr);
     body.append("project_id", projectId);
@@ -74,16 +74,16 @@ function sendDayMails(projectId, dateStr, btn, resendAll) {
     fetch("/send-emails", { method: "POST", body: body })
         .then(function (r) { return r.json(); })
         .then(function (j) {
-            if (j.error) { alert("发送失败：" + j.error); }
-            else {
-                alert("已发送 " + j.sent + " 封，跳过 " + j.skipped + " 位（无邮箱），失败 " + j.failed + " 封。");
-                location.reload();
+            if (j.error) {
+                btn.disabled = false; btn.textContent = old;
+                showResultModal("发送失败", j.error);
+                return;
             }
+            pollMailJob(j.job_id, btn, old, null);
         })
-        .catch(function (e) { alert("请求异常：" + e); })
-        .finally(function () {
-            btn.disabled = false;
-            btn.textContent = old;
+        .catch(function (e) {
+            btn.disabled = false; btn.textContent = old;
+            showResultModal("请求异常", String(e));
         });
 }
 function sendOneMail(studentId, dateStr, btn) {
@@ -94,14 +94,14 @@ function sendOneMail(studentId, dateStr, btn) {
     fetch("/send-email?student_id=" + studentId + "&date=" + dateStr + "&force=1", { method: "POST" })
         .then(function (r) { return r.json(); })
         .then(function (j) {
-            if (j.error) { alert("发送失败：" + j.error); }
-            else if (j.sent) { alert("已发送"); location.reload(); }
-            else { alert("该学生当天邮件已发送过，未重复发送"); }
-        })
-        .catch(function (e) { alert("请求异常：" + e); })
-        .finally(function () {
             btn.disabled = false;
-            if (btn.textContent === "发送中…") btn.textContent = old;
+            if (j.error) { btn.textContent = old; showResultModal("发送失败", j.error); }
+            else if (j.sent) { showResultModal("已发送", "评语邮件已发送。", function () { location.reload(); }); }
+            else { btn.textContent = old; showResultModal("未重复发送", "该学生当天邮件已发送过。"); }
+        })
+        .catch(function (e) {
+            btn.disabled = false; btn.textContent = old;
+            showResultModal("请求异常", String(e));
         });
 }
 </script>

@@ -17,6 +17,7 @@ from app.services.pipeline import run_today
 from app.services.email_service import send_daily_comments, send_student_comment
 from app.services.schedule_service import create_schedule, cancel_schedule
 from app.services.eval_jobs import start_eval_job, is_running
+from app.services.mail_jobs import start_mail_job, get_mail_job, is_mail_running
 from app.middleware.auth import require_auth, login_endpoint, security
 
 router = APIRouter()
@@ -942,8 +943,19 @@ async def send_emails_endpoint(
     resend_raw = qp.get("resend_all") or form_data.get("resend_all")
     resend_all = str(resend_raw or "").lower() in ("1", "true", "on", "yes")
 
-    return send_daily_comments(target_date, session=session, project_id=project_id,
-                               resend_all=resend_all)
+    if is_mail_running():
+        return JSONResponse({"error": "已有邮件发送任务正在进行，请稍后再试"}, status_code=409)
+
+    job_id = start_mail_job(target_date, project_id=project_id, resend_all=resend_all)
+    return JSONResponse({"job_id": job_id, "status": "running"})
+
+
+@router.get("/mail-progress/{job_id}")
+def mail_progress(job_id: str, auth_check=Depends(require_auth)):
+    job = get_mail_job(job_id)
+    if job is None:
+        return JSONResponse({"error": "任务不存在"}, status_code=404)
+    return JSONResponse(job)
 
 
 @router.post("/send-email")

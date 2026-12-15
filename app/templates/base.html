@@ -697,5 +697,31 @@
     <main>
         {% block content %}{% endblock %}
     </main>
+    <div class="modal-overlay" id="result-modal" hidden>
+        <div class="modal">
+            <div class="modal-header">
+                <h3 id="result-modal-title"></h3>
+            </div>
+            <div class="modal-body">
+                <div id="result-modal-body" style="white-space:pre-line;line-height:1.7;"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-primary" id="result-modal-ok">确定</button>
+            </div>
+        </div>
+    </div>
+    <script>
+    function showResultModal(title, message, onClose) {
+        var overlay = document.getElementById("result-modal");
+        document.getElementById("result-modal-title").textContent = title;
+        document.getElementById("result-modal-body").textContent = message || "";
+        document.getElementById("result-modal-ok").onclick = function () {
+            overlay.hidden = true;
+            if (typeof onClose === "function") { onClose(); }
+        };
+        overlay.hidden = false;
+        document.getElementById("result-modal-ok").focus();
+    }
+    </script>
 </body>
 </html>

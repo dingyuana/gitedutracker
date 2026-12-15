@@ -1250,27 +1250,27 @@ class TestAssessmentsExport:
 class TestSendEmailsEndpoint:
     """POST /send-emails：手动发送评语邮件（仅评语，不含分数）"""
 
-    def test_returns_send_summary(self, app):
-        with patch("app.api.routes.send_daily_comments",
-                   return_value={"sent": 3, "skipped": 1, "failed": 0}) as mock_send:
+    def test_starts_background_job_and_returns_id(self, app):
+        with patch("app.api.routes.start_mail_job", return_value="job1") as mock_start, \
+             patch("app.api.routes.is_mail_running", return_value=False):
             resp = app.post("/send-emails", data={"date": "2026-08-21"})
         assert resp.status_code == 200
-        assert resp.json() == {"sent": 3, "skipped": 1, "failed": 0}
-        assert mock_send.call_args[0][0] == date(2026, 8, 21)
+        assert resp.json() == {"job_id": "job1", "status": "running"}
+        assert mock_start.call_args[0][0] == date(2026, 8, 21)
 
     def test_accepts_query_param(self, app):
-        with patch("app.api.routes.send_daily_comments",
-                   return_value={"sent": 1, "skipped": 0, "failed": 0}) as mock_send:
+        with patch("app.api.routes.start_mail_job", return_value="job2") as mock_start, \
+             patch("app.api.routes.is_mail_running", return_value=False):
             resp = app.post("/send-emails?date=2026-08-20")
         assert resp.status_code == 200
-        assert mock_send.call_args[0][0] == date(2026, 8, 20)
+        assert mock_start.call_args[0][0] == date(2026, 8, 20)
 
     def test_defaults_to_today_when_no_date(self, app):
-        with patch("app.api.routes.send_daily_comments",
-                   return_value={"sent": 0, "skipped": 0, "failed": 0}) as mock_send:
+        with patch("app.api.routes.start_mail_job", return_value="job3") as mock_start, \
+             patch("app.api.routes.is_mail_running", return_value=False):
             resp = app.post("/send-emails")
         assert resp.status_code == 200
-        assert mock_send.call_args[0][0] == date.today()
+        assert mock_start.call_args[0][0] == date.today()
 
     def test_invalid_date_returns_422(self, app):
         resp = app.post("/send-emails", data={"date": "not-a-date"})
@@ -1507,71 +1507,53 @@ class TestSendSingleEmail:
 
 class TestSendEmailsByProject:
 
-    def test_project_scoped_batch_send(self, app, db_session, seed_data):
-        p2 = Project(name='项目B')
-        db_session.add(p2)
-        db_session.commit()
-        db_session.refresh(p2)
-        a1 = Assessment(student_id=seed_data['s1'].id, project_id=seed_data['p1'].id,
-                        date=date(2026, 8, 21), status='done', comment='评语A', email_sent=False)
-        a2 = Assessment(student_id=seed_data['s2'].id, project_id=p2.id,
-                        date=date(2026, 8, 21), status='done', comment='评语B', email_sent=False)
-        db_session.add_all([a1, a2])
-        db_session.commit()
-
-        with patch('app.services.email_service._SmtpConnection') as conn_cls, \
-             patch('app.services.email_service.get_effective_settings') as gs:
-            conn_cls.return_value.send.return_value = True
-            from app.config import Settings
-            cfg = Settings()
-            cfg.smtp_host, cfg.smtp_port = 'h', 587
-            cfg.smtp_user, cfg.smtp_pass, cfg.smtp_from = 'u', 'p', 'f@e.com'
-            gs.return_value = cfg
+    def test_project_scoped_batch_starts_job(self, app, db_session, seed_data):
+        with patch('app.api.routes.start_mail_job', return_value='job123') as start, \
+             patch('app.api.routes.is_mail_running', return_value=False):
             resp = app.post(f"/send-emails?date=2026-08-21&project_id={seed_data['p1'].id}")
 
         assert resp.status_code == 200
-        assert resp.json()["sent"] == 1
-        db_session.refresh(a1)
-        db_session.refresh(a2)
-        assert a1.email_sent is True
-        assert a2.email_sent is False
+        assert resp.json() == {"job_id": "job123", "status": "running"}
+        _, kwargs = start.call_args
+        assert kwargs["project_id"] == seed_data['p1'].id
+        assert kwargs["resend_all"] is False
 
 
 class TestSendEmailsResendAll:
 
-    def test_resend_all_includes_sent_records(self, app, db_session, seed_data):
-        a1 = Assessment(student_id=seed_data['s1'].id, project_id=seed_data['p1'].id,
-                        date=date(2026, 8, 21), status='done', comment='评语A', email_sent=True)
-        a2 = Assessment(student_id=seed_data['s2'].id, project_id=seed_data['p1'].id,
-                        date=date(2026, 8, 21), status='done', comment='评语B', email_sent=False)
-        db_session.add_all([a1, a2])
-        db_session.commit()
+    def test_resend_all_flag_passed(self, app, db_session, seed_data):
+        with patch('app.api.routes.start_mail_job', return_value='job456') as start, \
+             patch('app.api.routes.is_mail_running', return_value=False):
+            resp = app.post("/send-emails?date=2026-08-21&resend_all=1")
 
-        with patch('app.services.email_service._SmtpConnection') as conn_cls, \
-             patch('app.services.email_service.get_effective_settings') as gs:
-            conn_cls.return_value.send.return_value = True
-            from app.config import Settings
-            cfg = Settings()
-            cfg.smtp_host, cfg.smtp_port = 'h', 587
-            cfg.smtp_user, cfg.smtp_pass, cfg.smtp_from = 'u', 'p', 'f@e.com'
-            gs.return_value = cfg
-            resp_default = app.post("/send-emails?date=2026-08-21")
+        assert resp.status_code == 200
+        assert resp.json()["job_id"] == "job456"
+        _, kwargs = start.call_args
+        assert kwargs["resend_all"] is True
+        assert kwargs["project_id"] is None
 
-        assert resp_default.status_code == 200
-        assert resp_default.json()["sent"] == 1
+    def test_conflict_when_job_running(self, app):
+        with patch('app.api.routes.is_mail_running', return_value=True), \
+             patch('app.api.routes.start_mail_job') as start:
+            resp = app.post("/send-emails?date=2026-08-21")
 
-        db_session.refresh(a2)
-        assert a2.email_sent is True
+        assert resp.status_code == 409
+        start.assert_not_called()
 
-        with patch('app.services.email_service._SmtpConnection') as conn_cls, \
-             patch('app.services.email_service.get_effective_settings') as gs:
-            conn_cls.return_value.send.return_value = True
-            from app.config import Settings
-            cfg = Settings()
-            cfg.smtp_host, cfg.smtp_port = 'h', 587
-            cfg.smtp_user, cfg.smtp_pass, cfg.smtp_from = 'u', 'p', 'f@e.com'
-            gs.return_value = cfg
-            resp_all = app.post("/send-emails?date=2026-08-21&resend_all=1")
 
-        assert resp_all.status_code == 200
-        assert resp_all.json()["sent"] == 2
+class TestMailProgress:
+
+    def test_returns_job_status(self, app):
+        with patch('app.api.routes.get_mail_job',
+                   return_value={"job_id": "x", "status": "running", "done": 3, "total": 10}):
+            resp = app.get("/mail-progress/x")
+
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "running"
+        assert resp.json()["done"] == 3
+
+    def test_unknown_job_is_404(self, app):
+        with patch('app.api.routes.get_mail_job', return_value=None):
+            resp = app.get("/mail-progress/nope")
+
+        assert resp.status_code == 404

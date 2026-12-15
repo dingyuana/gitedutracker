@@ -478,7 +478,10 @@
                     document.getElementById("progress-label").textContent = label;
                     if (p.status === "finished" || p.status === "done") {
                         clearInterval(timer);
-                        window.location.href = "/projects/" + pid + "/assessments";
+                        var r = p.result || {};
+                        showResultModal("评测完成",
+                            "成功 " + (r.success || 0) + " 人，失败 " + (r.failed || 0) + " 人。",
+                            function () { window.location.href = "/projects/" + pid + "/assessments"; });
                     } else if (p.status === "error") {
                         clearInterval(timer);
                         document.getElementById("progress-label").textContent = "评测出错：" + (p.error || "未知错误");

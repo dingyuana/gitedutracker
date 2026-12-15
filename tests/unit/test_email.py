@@ -646,3 +646,22 @@ class TestSendDailyCommentsResendAll:
             _, to_list, _ = _get_sendmail_args(call)
             recipients.update(to_list)
         assert 'ww@example.com' in recipients
+
+
+class TestSendProgressCallback:
+
+    @patch('app.services.email_service.get_effective_settings')
+    @patch('app.services.email_service.smtplib.SMTP')
+    def test_reports_each_student(self, mock_smtp_cls, mock_get_settings,
+                                  session, seed_done_assessments, mock_settings):
+        mock_get_settings.return_value = mock_settings
+        mock_smtp_cls.return_value = _make_smtp_mock()
+        events = []
+
+        from app.services.email_service import send_daily_comments
+        send_daily_comments(seed_done_assessments['target'], session=session,
+                            progress_cb=lambda d, t, c: events.append((d, t, c)))
+
+        assert [e[0] for e in events] == [1, 2]
+        assert all(e[1] == 2 for e in events)
+        assert {e[2] for e in events} == {'张三', '李四'}

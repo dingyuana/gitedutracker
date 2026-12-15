@@ -422,11 +422,14 @@
                                 bar.style.width = "100%";
                                 var res = p.result || {};
                                 textEl.textContent = "✅ 完成：成功 " + (res.success || 0) +
-                                    "，失败 " + (res.failed || 0) + "，正在刷新…";
-                                setTimeout(function () { location.reload(); }, 1500);
+                                    "，失败 " + (res.failed || 0);
+                                showResultModal("评测完成",
+                                    "成功 " + (res.success || 0) + " 人，失败 " + (res.failed || 0) + " 人。",
+                                    function () { location.reload(); });
                             } else if (p.status === "error") {
                                 clearInterval(timer);
                                 textEl.textContent = "❌ 评测出错：" + (p.error || "");
+                                showResultModal("评测出错", p.error || "未知错误");
                                 btn.disabled = false;
                                 btn.innerText = "评测";
                             }

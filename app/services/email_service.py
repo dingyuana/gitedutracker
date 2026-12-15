@@ -5,7 +5,7 @@ import smtplib
 import time
 from datetime import date
 from email.mime.text import MIMEText
-from typing import Optional
+from typing import Callable, Optional
 
 from sqlmodel import Session, select
 
@@ -130,7 +130,8 @@ class _SmtpConnection:
 
 def send_daily_comments(target_date: date, session: Optional[Session] = None,
                         project_id: Optional[int] = None,
-                        resend_all: bool = False) -> dict:
+                        resend_all: bool = False,
+                        progress_cb: Optional[Callable[[int, int, str], None]] = None) -> dict:
     """Send daily summary emails to all students with done assessments that haven't been emailed.
 
     Queries: Assessment.status='done' AND email_sent=false, JOIN Student for email.
@@ -187,7 +188,13 @@ def send_daily_comments(target_date: date, session: Optional[Session] = None,
     )
     interval = float(getattr(settings, "smtp_send_interval", 0) or 0)
     pairs = list(student_assessments.items())
+    total_students = len(pairs)
+    processed = 0
     consecutive_failures = 0
+
+    def report(student_name: str) -> None:
+        if progress_cb is not None:
+            progress_cb(processed, total_students, student_name)
 
     try:
         for idx, (student_id, entries) in enumerate(pairs):
@@ -196,19 +203,24 @@ def send_daily_comments(target_date: date, session: Optional[Session] = None,
 
             if not student.email:
                 skipped += 1
+                processed += 1
+                report(student.name)
                 continue
 
             subject, body = _build_email(student, assessments, project_names=project_names)
             success = conn.send(to=student.email, subject=subject, body=body)
 
+            processed += 1
             if success:
                 for a in assessments:
                     a.email_sent = True
                 sent += 1
                 consecutive_failures = 0
+                report(student.name)
             else:
                 failed += 1
                 consecutive_failures += 1
+                report(student.name)
                 if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
                     remaining = len(pairs) - idx - 1
                     failed += remaining
