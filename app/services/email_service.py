@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import smtplib
+import time
 from datetime import date
 from email.mime.text import MIMEText
 from typing import Optional
@@ -15,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 MAX_RETRIES = 3
 RETRY_DELAY_SECONDS = 2
+MAX_CONSECUTIVE_FAILURES = 3
 
 
 def _build_email(student: Student, assessments: list[Assessment],
@@ -68,9 +70,60 @@ def _send_one(smtp_host: str, smtp_port: int, smtp_user: str, smtp_pass: str,
             logger.warning("SMTP send failed (attempt %d/%d) to %s: %s",
                            attempt, MAX_RETRIES, to, exc)
             if attempt < MAX_RETRIES:
-                import time
                 time.sleep(RETRY_DELAY_SECONDS)
     return False
+
+
+class _SmtpConnection:
+    """整批复用一条 SMTP 连接，避免逐封新建连接触发服务商限流。
+
+    连接被服务端断开时自动重连重试；整批由调用方在结束时 close()。
+    """
+
+    def __init__(self, host: str, port: int, user: str, password: str, sender: str):
+        self._host = host
+        self._port = port
+        self._user = user
+        self._password = password
+        self._sender = sender
+        self._server: Optional[smtplib.SMTP] = None
+
+    def _open(self) -> smtplib.SMTP:
+        server = smtplib.SMTP(self._host, self._port, timeout=20)
+        server.starttls()
+        server.login(self._user, self._password)
+        return server
+
+    def _close(self) -> None:
+        if self._server is not None:
+            try:
+                self._server.quit()
+            except Exception:
+                pass
+            self._server = None
+
+    def send(self, to: str, subject: str, body: str) -> bool:
+        msg = MIMEText(body, 'html', 'utf-8')
+        msg['Subject'] = subject
+        msg['From'] = self._sender
+        msg['To'] = to
+
+        for attempt in range(1, MAX_RETRIES + 1):
+            try:
+                if self._server is None:
+                    self._server = self._open()
+                self._server.sendmail(self._sender, [to], msg.as_string())
+                return True
+            except Exception as exc:
+                logger.warning("SMTP send failed (attempt %d/%d) to %s: %s",
+                               attempt, MAX_RETRIES, to, exc)
+                self._close()
+                if attempt < MAX_RETRIES:
+                    time.sleep(RETRY_DELAY_SECONDS)
+        return False
+
+    def close(self) -> None:
+        self._close()
 
 
 def send_daily_comments(target_date: date, session: Optional[Session] = None,
@@ -121,33 +174,51 @@ def send_daily_comments(target_date: date, session: Optional[Session] = None,
     skipped = 0
     failed = 0
 
-    for student_id, entries in student_assessments.items():
-        student = entries[0][0]
-        assessments = [e[1] for e in entries]
+    # 整批复用一条连接；服务商限流时连续失败 3 位即提前收手，剩余留待下次（email_sent 幂等）
+    conn = _SmtpConnection(
+        host=settings.smtp_host,
+        port=settings.smtp_port,
+        user=settings.smtp_user,
+        password=settings.smtp_pass,
+        sender=settings.smtp_from,
+    )
+    interval = float(getattr(settings, "smtp_send_interval", 0) or 0)
+    pairs = list(student_assessments.items())
+    consecutive_failures = 0
 
-        if not student.email:
-            skipped += 1
-            continue
+    try:
+        for idx, (student_id, entries) in enumerate(pairs):
+            student = entries[0][0]
+            assessments = [e[1] for e in entries]
 
-        subject, body = _build_email(student, assessments, project_names=project_names)
+            if not student.email:
+                skipped += 1
+                continue
 
-        success = _send_one(
-            smtp_host=settings.smtp_host,
-            smtp_port=settings.smtp_port,
-            smtp_user=settings.smtp_user,
-            smtp_pass=settings.smtp_pass,
-            smtp_from=settings.smtp_from,
-            to=student.email,
-            subject=subject,
-            body=body,
-        )
+            subject, body = _build_email(student, assessments, project_names=project_names)
+            success = conn.send(to=student.email, subject=subject, body=body)
 
-        if success:
-            for a in assessments:
-                a.email_sent = True
-            sent += 1
-        else:
-            failed += 1
+            if success:
+                for a in assessments:
+                    a.email_sent = True
+                sent += 1
+                consecutive_failures = 0
+            else:
+                failed += 1
+                consecutive_failures += 1
+                if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                    remaining = len(pairs) - idx - 1
+                    failed += remaining
+                    logger.error(
+                        "SMTP 连续 %d 位学生发送失败，提前结束本轮；剩余 %d 位未尝试，稍后重试即可",
+                        consecutive_failures, remaining,
+                    )
+                    break
+
+            if interval > 0 and idx < len(pairs) - 1:
+                time.sleep(interval)
+    finally:
+        conn.close()
 
     session.commit()
 

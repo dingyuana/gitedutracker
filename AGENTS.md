@@ -137,6 +137,9 @@ curl -X POST "http://localhost:8000/run-today?date=2025-01-15"
 ### SMTP 邮件
 - 使用 Python 标准库 `smtplib`
 - 支持 TLS（端口 587）
+- 批量发送（结果页/评测记录页按钮）**整批复用一条连接**，每封间隔 `SMTP_SEND_INTERVAL`（默认 2s）；
+  连续 3 位学生失败即提前收手（服务商限流时避免继续冲击），剩余未发的下次重试自动补上（`email_sent` 幂等）。
+  历史故障：逐封新建连接导致 QQ 个人邮箱前 10 封后全部 `Connection unexpectedly closed`。
 - 邮件内容模板：鼓励开头 + 今日成就 + 今日问题 + 改进建议
 - **正文只含评语，绝不含分数**（详见第四节「邮件发送策略」）
 

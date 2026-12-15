@@ -1519,8 +1519,9 @@ class TestSendEmailsByProject:
         db_session.add_all([a1, a2])
         db_session.commit()
 
-        with patch('app.services.email_service._send_one', return_value=True), \
+        with patch('app.services.email_service._SmtpConnection') as conn_cls, \
              patch('app.services.email_service.get_effective_settings') as gs:
+            conn_cls.return_value.send.return_value = True
             from app.config import Settings
             cfg = Settings()
             cfg.smtp_host, cfg.smtp_port = 'h', 587

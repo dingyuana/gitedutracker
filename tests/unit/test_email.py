@@ -95,6 +95,7 @@ def mock_settings():
     s.smtp_user = 'test@example.com'
     s.smtp_pass = 'testpass'
     s.smtp_from = 'noreply@example.com'
+    s.smtp_send_interval = 0
     return s
 
 
@@ -486,3 +487,73 @@ class TestSendDailyCommentsScopedByProject:
                 assert a.email_sent is False
         still_unsent = [a for a in rows if not a.email_sent]
         assert len(still_unsent) == 2
+
+
+class TestSmtpConnectionReuse:
+    """批量发送必须复用单条连接：逐封新建连接会触发 QQ/163 等邮箱服务商限流。"""
+
+    @patch('app.services.email_service.get_effective_settings')
+    @patch('app.services.email_service.smtplib.SMTP')
+    def test_batch_opens_single_connection(self, mock_smtp_cls, mock_get_settings,
+                                           session, seed_done_assessments, mock_settings):
+        mock_get_settings.return_value = mock_settings
+        mock_smtp = _make_smtp_mock()
+        mock_smtp_cls.return_value = mock_smtp
+
+        from app.services.email_service import send_daily_comments
+        send_daily_comments(seed_done_assessments['target'], session=session)
+
+        assert mock_smtp_cls.call_count == 1
+        assert mock_smtp.login.call_count == 1
+        assert mock_smtp.sendmail.call_count == 2
+        assert mock_smtp.quit.call_count == 1
+
+    @patch('app.services.email_service.time.sleep')
+    @patch('app.services.email_service.get_effective_settings')
+    @patch('app.services.email_service.smtplib.SMTP')
+    def test_stops_after_three_consecutive_failures(self, mock_smtp_cls, mock_get_settings,
+                                                    mock_sleep, session, seed_done_assessments,
+                                                    mock_settings):
+        mock_get_settings.return_value = mock_settings
+        p1 = session.exec(select(Project).where(Project.name == '项目A')).first()
+        for i in range(4):
+            s = Student(name=f'学生{i}', email=f's{i}@example.com', github_repo=f'u/r{i}')
+            session.add(s)
+            session.commit()
+            session.refresh(s)
+            session.add(Assessment(student_id=s.id, project_id=p1.id,
+                                   date=seed_done_assessments['target'],
+                                   comment='评语', status='done', email_sent=False))
+        session.commit()
+
+        mock_smtp = MagicMock()
+        mock_smtp.starttls.side_effect = Exception('Connection unexpectedly closed')
+        mock_smtp_cls.return_value = mock_smtp
+
+        from app.services.email_service import send_daily_comments
+        result = send_daily_comments(seed_done_assessments['target'], session=session)
+
+        assert result['sent'] == 0
+        assert result['failed'] == 6
+        assert mock_smtp.sendmail.call_count == 0
+        # 6 位学生共 7 条未发评测（种子 s1 有 2 个项目），全部保持未发送
+        unsent = session.exec(select(Assessment).where(
+            Assessment.date == seed_done_assessments['target'],
+            Assessment.email_sent == False)).all()
+        assert len(unsent) == 7
+
+    @patch('app.services.email_service.time.sleep')
+    @patch('app.services.email_service.get_effective_settings')
+    @patch('app.services.email_service.smtplib.SMTP')
+    def test_interval_between_messages(self, mock_smtp_cls, mock_get_settings, mock_sleep,
+                                       session, seed_done_assessments, mock_settings):
+        mock_get_settings.return_value = mock_settings
+        mock_settings.smtp_send_interval = 1.5
+        mock_smtp = _make_smtp_mock()
+        mock_smtp_cls.return_value = mock_smtp
+
+        from app.services.email_service import send_daily_comments
+        send_daily_comments(seed_done_assessments['target'], session=session)
+
+        sleep_args = [c.args[0] for c in mock_sleep.call_args_list if c.args]
+        assert 1.5 in sleep_args

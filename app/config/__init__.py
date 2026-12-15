@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_pass: str = ""
     smtp_from: str = ""
+    # 批量发信间隔（秒），避免服务商按连接/频率限流（QQ 个人邮箱需 ≥1s）
+    smtp_send_interval: float = 2.0
     # Admin
     admin_password: str = ""
     # 会话 cookie 签名密钥（留空则从 ADMIN_PASSWORD 派生；显式配置后轮换可失效全部会话）
